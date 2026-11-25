@@ -76,13 +76,24 @@ public partial class App : System.Windows.Application
 
         _trayService = new TrayService();
         _trayService.SetStartupChecked(_settings.StartWithWindows);
+        _trayService.ExitRequested += () => Dispatcher.Invoke(ExitApplication);
 
-        _widgetWindow = new FloatingWidgetWindow(
-            _settings,
-            _settingsStore,
-            _audioService,
-            _liveClient,
-            _usageTracker);
+        try
+        {
+            _widgetWindow = new FloatingWidgetWindow(
+                _settings,
+                _settingsStore,
+                _audioService,
+                _liveClient,
+                _usageTracker);
+        }
+        catch (Exception ex)
+        {
+            LogCrash(ex);
+            System.Windows.MessageBox.Show(ex.Message, "Gemini Live Widget — Startup Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            ExitApplication();
+            return;
+        }
 
         _widgetWindow.SettingsRequested += OpenSettings;
 
@@ -105,7 +116,6 @@ public partial class App : System.Windows.Application
             TrayService.ApplyStartWithWindows(enabled);
             _settingsStore.Save(_settings);
         });
-        _trayService.ExitRequested += () => Dispatcher.Invoke(ExitApplication);
         _trayService.SyncQuickToggles(_settings);
         _trayService.QuickToggleChanged += (setting, enabled) => Dispatcher.Invoke(() =>
         {

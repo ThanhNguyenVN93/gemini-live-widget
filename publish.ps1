@@ -7,7 +7,17 @@ Set-Location $PSScriptRoot
 $OutDir = "artifacts/publish-win-x64"
 $ZipPath = "artifacts/GeminiLiveWidget-v$Version-win-x64.zip"
 
-if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
+Get-Process GeminiLiveWidget -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+$LockedExe = Join-Path $OutDir "GeminiLiveWidget.exe"
+if (Test-Path $LockedExe) {
+    try {
+        Remove-Item -Force $LockedExe -ErrorAction Stop
+    } catch {
+        $OldExe = Join-Path $OutDir "GeminiLiveWidget.old.$([Guid]::NewGuid().ToString('N').Substring(0,6)).exe"
+        Move-Item -Force $LockedExe $OldExe -ErrorAction SilentlyContinue
+    }
+}
+Get-ChildItem -Path $OutDir -Filter "*.old.*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path "artifacts" | Out-Null
 
 dotnet publish src/GeminiLiveWidget/GeminiLiveWidget.csproj `
