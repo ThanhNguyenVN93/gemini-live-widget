@@ -3,6 +3,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+Set-Location $PSScriptRoot
 $OutDir = "artifacts/publish-win-x64"
 $ZipPath = "artifacts/GeminiLiveWidget-v$Version-win-x64.zip"
 

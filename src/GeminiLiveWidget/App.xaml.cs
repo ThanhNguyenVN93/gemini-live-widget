@@ -8,6 +8,8 @@ namespace GeminiLiveWidget;
 public partial class App : System.Windows.Application
 {
     private Mutex? _singleInstanceMutex;
+    private EventWaitHandle? _showEvent;
+    private CancellationTokenSource? _wakeupCts;
     private SettingsStore? _settingsStore;
     private AppSettings _settings = new();
     private TrayService? _trayService;
@@ -22,12 +24,46 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
 
+        DispatcherUnhandledException += (_, exArgs) =>
+        {
+            LogCrash(exArgs.Exception);
+            System.Windows.MessageBox.Show(exArgs.Exception.Message, "Gemini Live Widget", MessageBoxButton.OK, MessageBoxImage.Error);
+            exArgs.Handled = true;
+        };
+
         _singleInstanceMutex = new Mutex(true, "GeminiLiveWidget_SingleInstance_Mutex", out var createdNew);
         if (!createdNew)
         {
+            try
+            {
+                using var existingEvent = EventWaitHandle.OpenExisting("GeminiLiveWidget_Show_Event");
+                existingEvent.Set();
+            }
+            catch { }
             Shutdown();
             return;
         }
+
+        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "GeminiLiveWidget_Show_Event");
+        _wakeupCts = new CancellationTokenSource();
+        var wakeToken = _wakeupCts.Token;
+        _ = Task.Run(() =>
+        {
+            while (!wakeToken.IsCancellationRequested)
+            {
+                if (_showEvent.WaitOne(500) && !wakeToken.IsCancellationRequested)
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_widgetWindow is not null)
+                        {
+                            _widgetWindow.Show();
+                            _widgetWindow.Activate();
+                        }
+                    });
+                }
+            }
+        }, wakeToken);
 
         _settingsStore = new SettingsStore();
         _settings = _settingsStore.Load();
@@ -183,6 +219,8 @@ public partial class App : System.Windows.Application
 
     private void ExitApplication()
     {
+        _wakeupCts?.Cancel();
+        _showEvent?.Dispose();
         _hotkeyService?.Dispose();
         _usageTracker?.Flush();
         _audioService?.Dispose();
@@ -191,5 +229,20 @@ public partial class App : System.Windows.Application
         _singleInstanceMutex?.ReleaseMutex();
         _singleInstanceMutex?.Dispose();
         Shutdown();
+    }
+
+    private static void LogCrash(Exception ex)
+    {
+        try
+        {
+            var dir = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "GeminiLiveWidget");
+            System.IO.Directory.CreateDirectory(dir);
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(dir, "crash.log"),
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {ex}\n\n");
+        }
+        catch { }
     }
 }
