@@ -55,4 +55,10 @@ public sealed class AppSettings
     public bool CompactPillMode { get; set; } = false;
     public bool EnableContextPersona { get; set; } = false;
     public string WebhookUrl { get; set; } = string.Empty;
+
+    public string EncryptedBackupApiKeys { get; set; } = string.Empty;
+    public bool ExcludeFromCapture { get; set; } = true;
+    public bool EnableAcrylicBlur { get; set; } = true;
+    public double PlaybackSpeed { get; set; } = 1.0;
+    public string RewriteHotkey { get; set; } = "Alt+R";
 }

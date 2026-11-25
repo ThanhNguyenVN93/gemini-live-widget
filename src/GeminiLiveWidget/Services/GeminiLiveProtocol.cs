@@ -23,6 +23,24 @@ public static class GeminiLiveProtocol
         return new Uri($"https://generativelanguage.googleapis.com/v1beta/models?key={Uri.EscapeDataString(apiKey)}");
     }
 
+    public static Uri BuildGenerateContentUri(string apiKey, string model = "gemini-2.5-flash")
+    {
+        var normalized = model.StartsWith("models/", StringComparison.OrdinalIgnoreCase) ? model : $"models/{model}";
+        return new Uri($"https://generativelanguage.googleapis.com/v1beta/{normalized}:generateContent?key={Uri.EscapeDataString(apiKey)}");
+    }
+
+    public static string? ParseGenerateContentText(string json)
+    {
+        try
+        {
+            return JsonNode.Parse(json)?["candidates"]?[0]?["content"]?["parts"]?[0]?["text"]?.GetValue<string>();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// Extracts model names that support the Live API (bidiGenerateContent) from a models.list response.
     /// </summary>

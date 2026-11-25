@@ -39,6 +39,7 @@ public sealed class AudioService : IDisposable
 
     public bool IsRecording => _wavWriter is not null;
     public string? CurrentRecordingPath => _recordingPath;
+    public double PlaybackSpeed { get; set; } = 1.0;
 
     public bool IsMuted
     {
@@ -171,9 +172,37 @@ public sealed class AudioService : IDisposable
             return;
         }
 
-        _playBuffer.AddSamples(pcm24kBytes, 0, pcm24kBytes.Length);
-        WriteSpeakerToRecording(pcm24kBytes);
-        SpeakerLevelChanged?.Invoke(ComputeRmsLevel(pcm24kBytes, pcm24kBytes.Length));
+        var toPlay = Math.Abs(PlaybackSpeed - 1.0) > 0.05
+            ? ResamplePcm16(pcm24kBytes, PlaybackSpeed)
+            : pcm24kBytes;
+
+        _playBuffer.AddSamples(toPlay, 0, toPlay.Length);
+        WriteSpeakerToRecording(toPlay);
+        SpeakerLevelChanged?.Invoke(ComputeRmsLevel(toPlay, toPlay.Length));
+    }
+
+    public static byte[] ResamplePcm16(byte[] pcm16Bytes, double speed)
+    {
+        var clamped = Math.Clamp(speed, 0.75, 2.0);
+        var inSamples = pcm16Bytes.Length / 2;
+        if (inSamples < 2) return pcm16Bytes;
+
+        var outSamples = Math.Max(1, (int)(inSamples / clamped));
+        var output = new byte[outSamples * 2];
+        for (var i = 0; i < outSamples; i++)
+        {
+            var srcPos = i * clamped;
+            var i0 = Math.Min(inSamples - 1, (int)srcPos);
+            var i1 = Math.Min(inSamples - 1, i0 + 1);
+            var frac = srcPos - i0;
+
+            var s0 = (short)(pcm16Bytes[i0 * 2] | (pcm16Bytes[i0 * 2 + 1] << 8));
+            var s1 = (short)(pcm16Bytes[i1 * 2] | (pcm16Bytes[i1 * 2 + 1] << 8));
+            var sample = (short)Math.Clamp(s0 + (s1 - s0) * frac, short.MinValue, short.MaxValue);
+            output[i * 2] = (byte)(sample & 0xFF);
+            output[i * 2 + 1] = (byte)((sample >> 8) & 0xFF);
+        }
+        return output;
     }
 
     public string StartRecording(string? outputDirectory = null)

@@ -29,6 +29,9 @@ public partial class FloatingWidgetWindow : Window
     private readonly DispatcherTimer _callCheckTimer;
     private readonly StringBuilder _dictationBuffer = new();
     private HistoryWindow? _historyWindow;
+    private int _activeKeyIndex;
+    private System.Timers.Timer? _pomodoroTimer;
+    private static readonly System.Net.Http.HttpClient RewriteHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
 
     private const int MaxReconnectAttempts = 3;
     private const double PillWidth = 420;
@@ -103,6 +106,7 @@ public partial class FloatingWidgetWindow : Window
 
         ApplyLayoutMode();
         ApplyTheme();
+        ApplyWindowEffects();
         LocalToolsService.ConfiguredWebhookUrl = _settings.WebhookUrl;
         LocalToolsService.ConfiguredWebhookUrl = _settings.WebhookUrl;
         RestorePosition();
@@ -145,6 +149,10 @@ public partial class FloatingWidgetWindow : Window
 
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
+
+        Loaded += (_, _) => ApplyWindowEffects();
+        _transcriptWindow.Loaded += (_, _) => ApplyWindowEffects();
+        _subtitleWindow.Loaded += (_, _) => ApplyWindowEffects();
 
         if (string.IsNullOrWhiteSpace(SettingsStore.DecryptApiKey(_settings.EncryptedApiKey)))
         {
@@ -263,12 +271,24 @@ public partial class FloatingWidgetWindow : Window
 
         _liveClient.ToolCallsReceived += calls => _ = HandleToolCallsAsync(calls);
 
-        _liveClient.ErrorOccurred += err => Dispatcher.Invoke(() =>
+        _liveClient.ErrorOccurred += err => Dispatcher.Invoke(async () =>
         {
             _lastError = err;
             if (_isReconnecting)
             {
                 // Errors from the socket being replaced must not tear down the new session.
+                return;
+            }
+
+            var pool = GetApiKeyPool();
+            if (pool.Count > 1 &&
+                (err.Contains("quota", StringComparison.OrdinalIgnoreCase) ||
+                 err.Contains("429", StringComparison.OrdinalIgnoreCase) ||
+                 err.Contains("RESOURCE_EXHAUSTED", StringComparison.OrdinalIgnoreCase)))
+            {
+                _activeKeyIndex = (_activeKeyIndex + 1) % pool.Count;
+                DiagnosticsService.Log("Live", $"Quota error, rotating to backup API key #{_activeKeyIndex + 1}");
+                await TryReconnectAsync();
                 return;
             }
 
@@ -334,7 +354,7 @@ public partial class FloatingWidgetWindow : Window
             return;
         }
 
-        var apiKey = SettingsStore.DecryptApiKey(_settings.EncryptedApiKey);
+        var apiKey = GetCurrentApiKey();
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             _sessionWanted = false;
@@ -694,6 +714,7 @@ public partial class FloatingWidgetWindow : Window
         _orbPeek = false;
         ApplyLayoutMode();
         ApplyTheme();
+        ApplyWindowEffects();
         LocalToolsService.ConfiguredWebhookUrl = _settings.WebhookUrl;
         if (_settings.EnableWakeWord && !_liveClient.IsConnected)
         {
@@ -709,10 +730,111 @@ public partial class FloatingWidgetWindow : Window
         SetState(_state);
     }
 
+    private void ApplyWindowEffects()
+    {
+        WindowEffectsService.ApplyDisplayAffinity(this, _settings.ExcludeFromCapture);
+        WindowEffectsService.ApplyDisplayAffinity(_transcriptWindow, _settings.ExcludeFromCapture);
+        WindowEffectsService.ApplyDisplayAffinity(_subtitleWindow, _settings.ExcludeFromCapture);
+        WindowEffectsService.ApplyAcrylicBackdrop(_transcriptWindow, _settings.EnableAcrylicBlur);
+    }
+
+    private List<string> GetApiKeyPool()
+    {
+        var keys = new List<string>();
+        var primary = SettingsStore.DecryptApiKey(_settings.EncryptedApiKey);
+        if (!string.IsNullOrWhiteSpace(primary)) keys.Add(primary.Trim());
+
+        var backups = SettingsStore.DecryptApiKey(_settings.EncryptedBackupApiKeys);
+        if (!string.IsNullOrWhiteSpace(backups))
+        {
+            foreach (var line in backups.Split(['\r', '\n', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (!string.IsNullOrWhiteSpace(line) && !keys.Contains(line, StringComparer.Ordinal))
+                {
+                    keys.Add(line);
+                }
+            }
+        }
+        return keys;
+    }
+
+    private string GetCurrentApiKey()
+    {
+        var pool = GetApiKeyPool();
+        if (pool.Count == 0) return string.Empty;
+        return pool[_activeKeyIndex % pool.Count];
+    }
+
+    public void StartPomodoro(int minutes = 25)
+    {
+        _pomodoroTimer?.Dispose();
+        _pomodoroTimer = new System.Timers.Timer(minutes * 60_000) { AutoReset = false };
+        _pomodoroTimer.Elapsed += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            SoundCueService.PlayCue(CueType.Connected, _settings.EnableSoundCues);
+            System.Windows.MessageBox.Show(
+                LocalizationService.Get("PomodoroDone"),
+                LocalizationService.Get("AppTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        });
+        _pomodoroTimer.Start();
+        StatusText.Text = $"🍅 {minutes}m";
+    }
+
+    public async Task SmartRewriteSelectedTextAsync()
+    {
+        DictationService.SendCtrlC();
+        await Task.Delay(120);
+        var text = CaptureService.GetClipboardText();
+        var apiKey = GetCurrentApiKey();
+        if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(apiKey))
+        {
+            return;
+        }
+
+        StatusText.Text = LocalizationService.Get("RewritingText");
+        try
+        {
+            var uri = GeminiLiveProtocol.BuildGenerateContentUri(apiKey);
+            var bodyObj = new
+            {
+                contents = new[]
+                {
+                    new
+                    {
+                        parts = new[]
+                        {
+                            new { text = "Rewrite the following text to be clearer, natural, and professional in the same language. Output ONLY the rewritten text without quotes or explanations:\n\n" + text }
+                        }
+                    }
+                }
+            };
+            var payload = System.Text.Json.JsonSerializer.Serialize(bodyObj);
+            using var content = new System.Net.Http.StringContent(payload, Encoding.UTF8, "application/json");
+            using var resp = await RewriteHttp.PostAsync(uri, content);
+            var json = await resp.Content.ReadAsStringAsync();
+            var rewritten = GeminiLiveProtocol.ParseGenerateContentText(json)?.Trim();
+            if (!string.IsNullOrEmpty(rewritten))
+            {
+                await Task.Run(() => DictationService.TypeText(rewritten));
+            }
+        }
+        catch (Exception ex)
+        {
+            DiagnosticsService.Log("Rewrite", ex.Message);
+        }
+        finally
+        {
+            SetState(_state);
+        }
+    }
+
     private void ApplyAudioOptions()
     {
         _audioService.EnableSilenceGate = _settings.EnableSilenceGate;
         _audioService.SilenceGateThreshold = _settings.SilenceGateThreshold;
+        _audioService.PlaybackSpeed = _settings.PlaybackSpeed;
     }
 
     private void RefreshTooltips()
@@ -772,7 +894,7 @@ public partial class FloatingWidgetWindow : Window
             return;
         }
 
-        var apiKey = SettingsStore.DecryptApiKey(_settings.EncryptedApiKey);
+        var apiKey = GetCurrentApiKey();
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             _lastError = LocalizationService.Get("NoApiKey");
@@ -1023,7 +1145,10 @@ public partial class FloatingWidgetWindow : Window
         {
             // Let the desktop repaint after the overlay closes before grabbing pixels.
             await Task.Delay(150);
-            var jpeg = await Task.Run(() => CaptureService.CaptureRegionJpeg(region));
+            var strokes = snip.AnnotationStrokes
+                .Select(s => (IReadOnlyList<System.Drawing.Point>)s)
+                .ToList();
+            var jpeg = await Task.Run(() => CaptureService.CaptureRegionJpeg(region, annotationStrokes: strokes));
 
             if (!await EnsureConnectedAsync())
             {
@@ -1486,6 +1611,7 @@ public partial class FloatingWidgetWindow : Window
         _activeTimer.Stop();
         _liveVisionTimer.Stop();
         _callCheckTimer.Stop();
+        _pomodoroTimer?.Dispose();
         _wakeWordService.Dispose();
         EndSessionHousekeeping(playDisconnectCue: false);
         _volumeDucking.Dispose();

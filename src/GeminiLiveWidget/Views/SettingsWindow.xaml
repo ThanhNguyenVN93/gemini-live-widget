@@ -20,7 +20,10 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
             <StackPanel>
                 <TextBlock x:Name="LblApiKey" Text="Gemini API Key" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                <PasswordBox x:Name="ApiKeyBox" Padding="8,6" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" Margin="0,0,0,12"/>
+                <PasswordBox x:Name="ApiKeyBox" Padding="8,6" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" Margin="0,0,0,8"/>
+
+                <TextBlock x:Name="LblBackupKeys" Text="Backup API Keys" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <TextBox x:Name="BackupKeysBox" AcceptsReturn="True" Height="40" Padding="6,4" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" Margin="0,0,0,12"/>
 
                 <TextBlock x:Name="LblModel" Text="Live Model" FontWeight="SemiBold" Margin="0,0,0,4"/>
                 <Grid Margin="0,0,0,12">
@@ -198,12 +201,15 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <CheckBox x:Name="SnapToEdgeBox" Grid.Row="0" Grid.Column="0" Content="Snap to edge"/>
                     <CheckBox x:Name="WakeWordBox" Grid.Row="0" Grid.Column="1" Content="Local Wake Word"/>
                     <CheckBox x:Name="CallAwareMuteBox" Grid.Row="1" Grid.Column="0" Content="Auto-mute in calls"/>
                     <CheckBox x:Name="CompactPillBox" Grid.Row="1" Grid.Column="1" Content="Compact pill"/>
                     <CheckBox x:Name="ContextPersonaBox" Grid.Row="2" Grid.Column="0" Content="Context-aware app"/>
+                    <CheckBox x:Name="ExcludeCaptureBox" Grid.Row="2" Grid.Column="1" Content="Exclude from capture"/>
+                    <CheckBox x:Name="AcrylicBlurBox" Grid.Row="3" Grid.Column="0" Content="Win11 Acrylic blur"/>
                 </Grid>
 
                 <TextBlock x:Name="LblSilenceThreshold" Text="Silence Gate Threshold" FontWeight="SemiBold" Margin="0,0,0,4"/>
@@ -233,6 +239,26 @@
                     <StackPanel Grid.Column="4">
                         <TextBlock x:Name="LblOpacity" Text="Opacity" FontWeight="SemiBold" Margin="0,0,0,4"/>
                         <Slider x:Name="OpacitySlider" Minimum="0.5" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" Margin="0,6,0,0"/>
+                    </StackPanel>
+                </Grid>
+
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="10"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock x:Name="LblRewriteHotkey" Text="Smart Rewrite" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="RewriteHotkeyBox" IsReadOnly="True" PreviewKeyDown="OnHotkeyPreviewKeyDown" Padding="6,5" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock x:Name="LblPlaybackSpeed" Text="AI Voice Speed" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <ComboBox x:Name="PlaybackSpeedBox" Padding="6,5">
+                            <ComboBoxItem Tag="1.0" Content="1.0x"/>
+                            <ComboBoxItem Tag="1.2" Content="1.2x"/>
+                            <ComboBoxItem Tag="1.4" Content="1.4x"/>
+                        </ComboBox>
                     </StackPanel>
                 </Grid>
 

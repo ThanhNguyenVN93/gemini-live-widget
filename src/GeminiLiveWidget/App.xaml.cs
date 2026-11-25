@@ -59,7 +59,9 @@ public partial class App : System.Windows.Application
             _widgetWindow.ApplySettings(_settings);
         });
         _trayService.HistoryRequested += () => Dispatcher.Invoke(() => _widgetWindow.OpenHistory());
+        _trayService.PomodoroRequested += () => Dispatcher.Invoke(() => _widgetWindow.StartPomodoro(25));
         _trayService.SettingsRequested += () => Dispatcher.Invoke(OpenSettings);
+        _usageTracker.UsageUpdated += stats => Dispatcher.BeginInvoke(() => _trayService?.UpdateUsageTooltip(stats));
         _trayService.CheckUpdatesRequested += () => Dispatcher.Invoke(() => _widgetWindow.CheckForUpdatesAsync());
         _trayService.StartupToggled += enabled => Dispatcher.Invoke(() =>
         {
@@ -90,7 +92,9 @@ public partial class App : System.Windows.Application
             _settings.ScreenCaptureHotkey,
             () => Dispatcher.Invoke(() => _widgetWindow.CaptureAndSendScreenAsync()),
             _settings.QuickAskHotkey,
-            () => Dispatcher.Invoke(() => _widgetWindow.QuickAskSelectedTextAsync()));
+            () => Dispatcher.Invoke(() => _widgetWindow.QuickAskSelectedTextAsync()),
+            _settings.RewriteHotkey,
+            () => Dispatcher.Invoke(() => _widgetWindow.SmartRewriteSelectedTextAsync()));
     }
 
     private void OpenSettings()

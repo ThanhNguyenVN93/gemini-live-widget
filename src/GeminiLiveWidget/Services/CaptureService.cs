@@ -171,8 +171,12 @@ public static class CaptureService
         return CaptureBoundsJpeg(bounds, maxWidth, quality);
     }
 
-    /// <summary>Captures and JPEG-encodes a specific screen rectangle (physical pixels).</summary>
-    public static byte[] CaptureRegionJpeg(Rectangle region, int maxWidth = 1280, long quality = 80L)
+    /// <summary>Captures and JPEG-encodes a specific screen rectangle (physical pixels), with optional red-pen strokes.</summary>
+    public static byte[] CaptureRegionJpeg(
+        Rectangle region,
+        int maxWidth = 1280,
+        long quality = 80L,
+        IReadOnlyList<IReadOnlyList<Point>>? annotationStrokes = null)
     {
         var bounds = region;
         bounds.Intersect(SystemInformation.VirtualScreen);
@@ -181,7 +185,29 @@ public static class CaptureService
             throw new ArgumentException("Region does not intersect the screen.", nameof(region));
         }
 
-        return CaptureBoundsJpeg(bounds, maxWidth, quality);
+        using var rawBitmap = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(rawBitmap))
+        {
+            g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
+            if (annotationStrokes is { Count: > 0 })
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using var pen = new Pen(Color.FromArgb(240, 239, 68, 68), 3.5f)
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round,
+                    LineJoin = LineJoin.Round
+                };
+                foreach (var stroke in annotationStrokes)
+                {
+                    if (stroke.Count < 2) continue;
+                    var pts = stroke.Select(p => new Point(p.X - bounds.Left, p.Y - bounds.Top)).ToArray();
+                    g.DrawLines(pen, pts);
+                }
+            }
+        }
+
+        return EncodeJpeg(rawBitmap, maxWidth, quality);
     }
 
     /// <summary>

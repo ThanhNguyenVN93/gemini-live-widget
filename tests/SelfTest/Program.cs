@@ -603,6 +603,15 @@ internal static class Program
             using var whArgs = System.Text.Json.JsonDocument.Parse("""{"content": "hello"}""");
             var whRes = LocalToolsService.ExecuteToolAsync(LocalToolsService.SendWebhookTool, whArgs.RootElement).GetAwaiter().GetResult();
             Assert(System.Text.Json.JsonSerializer.Serialize(whRes).Contains("\"ok\":false"), "LocalTools send_webhook rejects non-http URL");
+
+            var pcmIn = new byte[120];
+            var pcmFast = AudioService.ResamplePcm16(pcmIn, 1.5);
+            Assert(pcmFast.Length < pcmIn.Length && pcmFast.Length % 2 == 0, "AudioService.ResamplePcm16 speeds up PCM");
+
+            var genUri = GeminiLiveProtocol.BuildGenerateContentUri("k+1");
+            Assert(genUri.AbsoluteUri.Contains("generateContent?key=k%2B1"), "BuildGenerateContentUri escapes key");
+            var parsedRewrite = GeminiLiveProtocol.ParseGenerateContentText("""{"candidates":[{"content":{"parts":[{"text":"Improved text"}]}}]}""");
+            Assert(parsedRewrite == "Improved text", "ParseGenerateContentText extracts rewritten text");
         }
         finally
         {

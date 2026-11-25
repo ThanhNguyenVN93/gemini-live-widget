@@ -107,6 +107,7 @@ public partial class TranscriptWindow : Window
         RecordButton.Content = "⏺ " + LocalizationService.Get("BtnRecord");
         ObsidianButton.Content = "📓 " + LocalizationService.Get("BtnObsidian");
         SummaryButton.Content = "📝 " + LocalizationService.Get("BtnMeetingSummary");
+        SideBySideButton.Content = "🌐 " + LocalizationService.Get("BtnSideBySide");
         SendChatButton.Content = LocalizationService.Get("BtnSendText");
         ChatPlaceholder.Text = LocalizationService.Get("PlaceholderChat");
         CloseButton.ToolTip = LocalizationService.Get("TipHide");
@@ -164,6 +165,11 @@ public partial class TranscriptWindow : Window
         }
 
         UpdateEmptyState();
+        if (SideBySideGrid.Visibility == Visibility.Visible)
+        {
+            UserColBox.Text = string.Join("\n\n", _paragraphs.Where(p => p.IsUser).Select(p => p.Text.ToString()));
+            GeminiColBox.Text = string.Join("\n\n", _paragraphs.Where(p => !p.IsUser).Select(p => p.Text.ToString()));
+        }
         LogScroll.ScrollToEnd();
     }
 
@@ -176,8 +182,26 @@ public partial class TranscriptWindow : Window
     private void RebuildText()
     {
         LogTextBox.Text = GetFullText();
+        if (SideBySideGrid.Visibility == Visibility.Visible)
+        {
+            UserColBox.Text = string.Join("\n\n", _paragraphs.Where(p => p.IsUser).Select(p => p.Text.ToString()));
+            GeminiColBox.Text = string.Join("\n\n", _paragraphs.Where(p => !p.IsUser).Select(p => p.Text.ToString()));
+        }
         UpdateEmptyState();
+        if (SideBySideGrid.Visibility == Visibility.Visible)
+        {
+            UserColBox.Text = string.Join("\n\n", _paragraphs.Where(p => p.IsUser).Select(p => p.Text.ToString()));
+            GeminiColBox.Text = string.Join("\n\n", _paragraphs.Where(p => !p.IsUser).Select(p => p.Text.ToString()));
+        }
         LogScroll.ScrollToEnd();
+    }
+
+    private void OnSideBySideClick(object sender, RoutedEventArgs e)
+    {
+        var showSplit = SideBySideGrid.Visibility != Visibility.Visible;
+        SideBySideGrid.Visibility = showSplit ? Visibility.Visible : Visibility.Collapsed;
+        LogScroll.Visibility = showSplit ? Visibility.Collapsed : Visibility.Visible;
+        RebuildText();
     }
 
     private void UpdateEmptyState()

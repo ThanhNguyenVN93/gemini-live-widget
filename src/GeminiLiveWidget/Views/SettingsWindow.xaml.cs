@@ -113,6 +113,7 @@ public partial class SettingsWindow : Window
         // When opened from the system tray the window may not get real foreground activation,
         // which prevents Vietnamese IMEs (UniKey/EVKey) from attaching to text inputs.
         Activate();
+        WindowEffectsService.ApplyAcrylicBackdrop(this, _settings.EnableAcrylicBlur);
         var handle = new WindowInteropHelper(this).Handle;
         if (handle != IntPtr.Zero)
         {
@@ -182,6 +183,13 @@ public partial class SettingsWindow : Window
         ContextPersonaBox.ToolTip = LocalizationService.Get("TipContextPersona");
         LblWebhookUrl.Text = LocalizationService.Get("LblWebhookUrl");
         LblSilenceThreshold.Text = LocalizationService.Get("LblSilenceThreshold");
+        LblBackupKeys.Text = LocalizationService.Get("LblBackupKeys");
+        SetWrappedLabel(ExcludeCaptureBox, "LblExcludeCapture");
+        ExcludeCaptureBox.ToolTip = LocalizationService.Get("TipExcludeCapture");
+        SetWrappedLabel(AcrylicBlurBox, "LblAcrylicBlur");
+        AcrylicBlurBox.ToolTip = LocalizationService.Get("TipAcrylicBlur");
+        LblPlaybackSpeed.Text = LocalizationService.Get("LblPlaybackSpeed");
+        LblRewriteHotkey.Text = LocalizationService.Get("LblRewriteHotkey");
         BrowseKnowledgeButton.Content = LocalizationService.Get("BtnBrowse");
         BrowseObsidianButton.Content = LocalizationService.Get("BtnBrowse");
         ExportConfigButton.Content = LocalizationService.Get("BtnExportConfig");
@@ -244,6 +252,7 @@ public partial class SettingsWindow : Window
     private void LoadValuesCore()
     {
         ApiKeyBox.Password = SettingsStore.DecryptApiKey(_settings.EncryptedApiKey);
+        BackupKeysBox.Text = SettingsStore.DecryptApiKey(_settings.EncryptedBackupApiKeys);
         ModelBox.Text = _settings.Model;
         VoiceBox.SelectedItem = _settings.Voice;
         if (VoiceBox.SelectedIndex < 0)
@@ -280,6 +289,10 @@ public partial class SettingsWindow : Window
         ContextPersonaBox.IsChecked = _settings.EnableContextPersona;
         SilenceThresholdSlider.Value = Math.Clamp(_settings.SilenceGateThreshold, 0.005f, 0.10f);
         WebhookUrlBox.Text = _settings.WebhookUrl;
+        ExcludeCaptureBox.IsChecked = _settings.ExcludeFromCapture;
+        AcrylicBlurBox.IsChecked = _settings.EnableAcrylicBlur;
+        RewriteHotkeyBox.Text = _settings.RewriteHotkey;
+        SelectByTag(PlaybackSpeedBox, _settings.PlaybackSpeed.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
         SelectByTag(ThemeBox, _settings.Theme);
 
         // Highlight the preset matching the current prompt (if any) without overwriting it.
@@ -311,6 +324,7 @@ public partial class SettingsWindow : Window
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
         _settings.EncryptedApiKey = SettingsStore.EncryptApiKey(ApiKeyBox.Password);
+        _settings.EncryptedBackupApiKeys = SettingsStore.EncryptApiKey(BackupKeysBox.Text);
         _settings.Model = string.IsNullOrWhiteSpace(ModelBox.Text)
             ? DefaultModel
             : ModelBox.Text.Trim();
@@ -344,6 +358,14 @@ public partial class SettingsWindow : Window
         _settings.EnableContextPersona = ContextPersonaBox.IsChecked == true;
         _settings.SilenceGateThreshold = (float)Math.Clamp(SilenceThresholdSlider.Value, 0.005, 0.10);
         _settings.WebhookUrl = WebhookUrlBox.Text.Trim();
+        _settings.ExcludeFromCapture = ExcludeCaptureBox.IsChecked == true;
+        _settings.EnableAcrylicBlur = AcrylicBlurBox.IsChecked == true;
+        _settings.RewriteHotkey = RewriteHotkeyBox.Text.Trim();
+        if (PlaybackSpeedBox.SelectedItem is ComboBoxItem speedItem && speedItem.Tag is string speedStr &&
+            double.TryParse(speedStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var speed))
+        {
+            _settings.PlaybackSpeed = speed;
+        }
         if (ThemeBox.SelectedItem is ComboBoxItem themeItem && themeItem.Tag is string theme)
         {
             _settings.Theme = theme;

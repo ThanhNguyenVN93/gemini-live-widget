@@ -81,6 +81,15 @@
                          VerticalScrollBarVisibility="Disabled"
                          HorizontalScrollBarVisibility="Disabled"/>
             </ScrollViewer>
+            <Grid x:Name="SideBySideGrid" Visibility="Collapsed" Margin="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="UserColBox" Grid.Column="0" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#0F172A" Foreground="#93C5FD" BorderBrush="#1E293B" Padding="6" FontSize="12"/>
+                <TextBox x:Name="GeminiColBox" Grid.Column="2" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="#0F172A" Foreground="#A7F3D0" BorderBrush="#1E293B" Padding="6" FontSize="12"/>
+            </Grid>
             <TextBlock x:Name="EmptyText"
                        Text="Start talking to see live transcript..."
                        Foreground="#64748B"
@@ -202,6 +211,16 @@
                         FontSize="11"
                         Click="OnSummaryClick"
                         Content="📝 Summarize"/>
+                <Button x:Name="SideBySideButton"
+                        Margin="6,0,0,0"
+                        Padding="10,3"
+                        Background="#1FFFFFFF"
+                        Foreground="#E2E8F0"
+                        BorderThickness="0"
+                        Cursor="Hand"
+                        FontSize="11"
+                        Click="OnSideBySideClick"
+                        Content="🌐 2-Col"/>
             </StackPanel>
         </Border>
     </Grid>

@@ -15,7 +15,13 @@ public partial class RegionSnipWindow : Window
 
     private System.Windows.Point _start;
     private bool _isDragging;
+    private bool _isDrawing;
     private bool _completed;
+    private System.Windows.Shapes.Polyline? _activePolyline;
+    private List<System.Drawing.Point>? _activeStroke;
+
+    /// <summary>Red-pen annotation strokes in physical screen coordinates (hold Shift + Left-Drag to draw).</summary>
+    public List<List<System.Drawing.Point>> AnnotationStrokes { get; } = [];
 
     /// <summary>Raised when the user finishes a selection (physical screen pixels).</summary>
     public event Action<System.Drawing.Rectangle>? RegionSelected;
@@ -41,7 +47,27 @@ public partial class RegionSnipWindow : Window
 
     private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        _start = e.GetPosition(SnipCanvas);
+        var pos = e.GetPosition(SnipCanvas);
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+        {
+            _isDrawing = true;
+            _activePolyline = new System.Windows.Shapes.Polyline
+            {
+                Stroke = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(239, 68, 68)),
+                StrokeThickness = 3.5,
+                StrokeLineJoin = System.Windows.Media.PenLineJoin.Round
+            };
+            _activePolyline.Points.Add(pos);
+            SnipCanvas.Children.Add(_activePolyline);
+
+            var ptScreen = SnipCanvas.PointToScreen(pos);
+            _activeStroke = [new System.Drawing.Point((int)Math.Round(ptScreen.X), (int)Math.Round(ptScreen.Y))];
+            AnnotationStrokes.Add(_activeStroke);
+            CaptureMouse();
+            return;
+        }
+
+        _start = pos;
         _isDragging = true;
         CaptureMouse();
         UpdateSelection(_start);
@@ -50,14 +76,32 @@ public partial class RegionSnipWindow : Window
 
     private void OnMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        var pos = e.GetPosition(SnipCanvas);
+        if (_isDrawing && _activePolyline is not null && _activeStroke is not null)
+        {
+            _activePolyline.Points.Add(pos);
+            var ptScreen = SnipCanvas.PointToScreen(pos);
+            _activeStroke.Add(new System.Drawing.Point((int)Math.Round(ptScreen.X), (int)Math.Round(ptScreen.Y)));
+            return;
+        }
+
         if (_isDragging)
         {
-            UpdateSelection(e.GetPosition(SnipCanvas));
+            UpdateSelection(pos);
         }
     }
 
     private void OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (_isDrawing)
+        {
+            _isDrawing = false;
+            _activePolyline = null;
+            _activeStroke = null;
+            ReleaseMouseCapture();
+            return;
+        }
+
         if (!_isDragging)
         {
             return;

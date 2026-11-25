@@ -141,8 +141,19 @@ public static class LocalizationService
         ["DiagnosticsTitle"] = "Diagnostics Log",
         ["BtnMeetingSummary"] = "Summarize",
         ["MeetingSummaryPrompt"] = "Summarize the conversation above into: 1) Key Points, 2) Decisions, 3) Action Items.",
-        ["OnboardingWelcome"] = "Welcome! 3 quick steps:\n1. Paste your Gemini API Key (from aistudio.google.com/apikey)\n2. Pick Mic/Speaker & test Voice\n3. Press Alt+Space anytime to talk!",
-        ["ClipboardImageSent"] = "Sent clipboard image."
+        ["OnboardingWelcome"] = "Welcome! 3 quick steps:\n1. Paste your Gemini API Key (from aistudio.google.com/apikey)\n2. Pick Mic/Speaker & test Voice\n3. Press Ctrl+Alt+G anytime to talk!",
+        ["ClipboardImageSent"] = "Sent clipboard image.",
+        ["LblBackupKeys"] = "Backup API Keys (one per line, auto-rotate on quota limit)",
+        ["LblExcludeCapture"] = "Exclude widget from screen capture",
+        ["TipExcludeCapture"] = "Hides the widget, transcript, and subtitle windows from screenshots and screen recordings (Windows 10/11).",
+        ["LblAcrylicBlur"] = "Windows 11 Acrylic blur",
+        ["TipAcrylicBlur"] = "Enables native Windows 11 translucent acrylic backdrop on Settings and Transcript windows.",
+        ["LblPlaybackSpeed"] = "AI Voice Speed",
+        ["LblRewriteHotkey"] = "Smart Rewrite Hotkey",
+        ["TrayPomodoro"] = "Start 25m Focus Timer",
+        ["PomodoroDone"] = "25-minute focus session complete! Take a short break or summarize your progress.",
+        ["BtnSideBySide"] = "2-Col",
+        ["RewritingText"] = "Rewriting..."
     };
 
     private static readonly Dictionary<string, string> Vi = new(StringComparer.Ordinal)
@@ -281,8 +292,19 @@ public static class LocalizationService
         ["DiagnosticsTitle"] = "Nhật ký chẩn đoán (Diagnostics)",
         ["BtnMeetingSummary"] = "Tóm tắt",
         ["MeetingSummaryPrompt"] = "Hãy tóm tắt cuộc hội thoại trên thành 3 mục rõ ràng: 1) Ý chính, 2) Quyết định, 3) Việc cần làm (Action Items).",
-        ["OnboardingWelcome"] = "Chào mừng bạn! 3 bước nhanh:\n1. Dán Gemini API Key (lấy tại aistudio.google.com/apikey)\n2. Chọn Micro/Loa & Nghe thử giọng\n3. Bấm Alt+Space bất kỳ lúc nào để nói chuyện!",
-        ["ClipboardImageSent"] = "Đã gửi ảnh từ Clipboard."
+        ["OnboardingWelcome"] = "Chào mừng bạn! 3 bước nhanh:\n1. Dán Gemini API Key (lấy tại aistudio.google.com/apikey)\n2. Chọn Micro/Loa & Nghe thử giọng\n3. Bấm Ctrl+Alt+G bất kỳ lúc nào để nói chuyện!",
+        ["ClipboardImageSent"] = "Đã gửi ảnh từ Clipboard.",
+        ["LblBackupKeys"] = "API Key dự phòng (mỗi dòng 1 key, tự xoay vòng khi hết quota)",
+        ["LblExcludeCapture"] = "Ẩn widget khỏi ảnh chụp màn hình",
+        ["TipExcludeCapture"] = "Loại trừ thanh nổi, nhật ký và phụ đề khỏi ảnh chụp màn hình / quay màn hình (Windows 10/11).",
+        ["LblAcrylicBlur"] = "Hiệu ứng kính mờ Windows 11 (Acrylic)",
+        ["TipAcrylicBlur"] = "Bật nền kính mờ Acrylic của Windows 11 cho cửa sổ Cài đặt và Nhật ký.",
+        ["LblPlaybackSpeed"] = "Tốc độ giọng AI",
+        ["LblRewriteHotkey"] = "Phím tắt Viết lại đoạn chữ",
+        ["TrayPomodoro"] = "Bắt đầu tập trung 25 phút",
+        ["PomodoroDone"] = "Đã hết phiên tập trung 25 phút! Hãy nghỉ ngơi hoặc tóm tắt nhanh việc vừa làm.",
+        ["BtnSideBySide"] = "2 Cột",
+        ["RewritingText"] = "Đang viết lại..."
     };
 
     public static string CurrentLanguage { get; set; } = "vi";

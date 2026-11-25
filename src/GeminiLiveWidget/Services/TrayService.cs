@@ -18,6 +18,7 @@ public sealed class TrayService : IDisposable
     private readonly ToolStripMenuItem _startStopItem;
     private readonly ToolStripMenuItem _personaMenu;
     private readonly ToolStripMenuItem _historyItem;
+    private readonly ToolStripMenuItem _pomodoroItem;
     private readonly ToolStripMenuItem _settingsItem;
     private readonly ToolStripMenuItem _updateItem;
     private readonly ToolStripMenuItem _startupItem;
@@ -28,6 +29,7 @@ public sealed class TrayService : IDisposable
     public event Action? StartStopLiveRequested;
     public event Action<string>? PersonaSelected;
     public event Action? HistoryRequested;
+    public event Action? PomodoroRequested;
     public event Action? SettingsRequested;
     public event Action? CheckUpdatesRequested;
     public event Action<bool>? StartupToggled;
@@ -61,6 +63,9 @@ public sealed class TrayService : IDisposable
         _historyItem = new ToolStripMenuItem();
         _historyItem.Click += (_, _) => HistoryRequested?.Invoke();
 
+        _pomodoroItem = new ToolStripMenuItem();
+        _pomodoroItem.Click += (_, _) => PomodoroRequested?.Invoke();
+
         _settingsItem = new ToolStripMenuItem();
         _settingsItem.Click += (_, _) => SettingsRequested?.Invoke();
 
@@ -78,6 +83,7 @@ public sealed class TrayService : IDisposable
         menu.Items.Add(_startStopItem);
         menu.Items.Add(_personaMenu);
         menu.Items.Add(_historyItem);
+        menu.Items.Add(_pomodoroItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_settingsItem);
         menu.Items.Add(_updateItem);
@@ -104,6 +110,7 @@ public sealed class TrayService : IDisposable
         _startStopItem.Text = LocalizationService.Get("TrayStartStop");
         _personaMenu.Text = LocalizationService.Get("TrayPersona");
         _historyItem.Text = LocalizationService.Get("TrayHistory");
+        _pomodoroItem.Text = LocalizationService.Get("TrayPomodoro");
         _settingsItem.Text = LocalizationService.Get("TraySettings");
         _updateItem.Text = LocalizationService.Get("TrayCheckUpdates");
         _startupItem.Text = LocalizationService.Get("TrayStartup");
@@ -113,6 +120,12 @@ public sealed class TrayService : IDisposable
     public void SetStartupChecked(bool enabled)
     {
         _startupItem.Checked = enabled;
+    }
+
+    public void UpdateUsageTooltip(Models.UsageStats stats)
+    {
+        var text = $"Gemini Live — {stats.TotalTokens:N0} tok | {stats.TotalSeconds / 60}m";
+        _notifyIcon.Text = text.Length <= 63 ? text : text[..63];
     }
 
     public static void ApplyStartWithWindows(bool enabled)

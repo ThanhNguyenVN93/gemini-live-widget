@@ -43,7 +43,9 @@ public sealed class HotkeyService : IDisposable
         string screenHotkey,
         Action onScreen,
         string? quickAskHotkey = null,
-        Action? onQuickAsk = null)
+        Action? onQuickAsk = null,
+        string? rewriteHotkey = null,
+        Action? onRewrite = null)
     {
         UnregisterAll();
         RegisterSingle(toggleHotkey, onToggle);
@@ -52,6 +54,10 @@ public sealed class HotkeyService : IDisposable
         if (!string.IsNullOrWhiteSpace(quickAskHotkey) && onQuickAsk is not null)
         {
             RegisterSingle(quickAskHotkey, onQuickAsk);
+        }
+        if (!string.IsNullOrWhiteSpace(rewriteHotkey) && onRewrite is not null)
+        {
+            RegisterSingle(rewriteHotkey, onRewrite);
         }
     }
 
