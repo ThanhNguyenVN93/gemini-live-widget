@@ -1,0 +1,343 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace GeminiLiveWidget.Services;
+
+/// <summary>
+/// Captures the active screen / foreground window / screen region as a resized JPEG,
+/// reads clipboard text safely and classifies dropped files.
+/// </summary>
+public static class CaptureService
+{
+    public const int MaxDroppedTextBytes = 64 * 1024;
+
+    private static readonly HashSet<string> ImageExtensions =
+        new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".webp", ".bmp" };
+
+    private static readonly HashSet<string> TextExtensions =
+        new(StringComparer.OrdinalIgnoreCase) { ".txt", ".md", ".cs", ".py", ".json", ".js", ".ts", ".xml", ".log" };
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    public static string GetActiveProcessName()
+    {
+        try
+        {
+            var hwnd = GetForegroundWindow();
+            if (hwnd == IntPtr.Zero) return string.Empty;
+            _ = GetWindowThreadProcessId(hwnd, out var pid);
+            if (pid == 0) return string.Empty;
+            using var proc = System.Diagnostics.Process.GetProcessById((int)pid);
+            return proc.ProcessName;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("avicap32.dll", EntryPoint = "capCreateCaptureWindowW", CharSet = CharSet.Unicode)]
+    private static extern IntPtr CapCreateCaptureWindow(string lpszWindowName, int dwStyle, int x, int y, int nWidth, int nHeight, IntPtr hwndParent, int nID);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyWindow(IntPtr hWnd);
+
+    /// <summary>
+    /// Ensures a saved window coordinate lies within at least one active monitor's working area.
+    /// </summary>
+    public static (double Left, double Top) EnsureVisibleOnAnyScreen(double? savedLeft, double? savedTop, double width, double height)
+    {
+        if (savedLeft.HasValue && savedTop.HasValue)
+        {
+            var rect = new Rectangle((int)savedLeft.Value, (int)savedTop.Value, (int)Math.Max(40, width), (int)Math.Max(40, height));
+            foreach (var screen in Screen.AllScreens)
+            {
+                if (screen.WorkingArea.IntersectsWith(rect))
+                {
+                    return (savedLeft.Value, savedTop.Value);
+                }
+            }
+        }
+
+        var primary = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720);
+        return (primary.Left + (primary.Width - width) / 2.0, primary.Top + 18);
+    }
+
+    /// <summary>Captures a single frame from the default webcam (if available) as JPEG bytes.</summary>
+    public static byte[]? CaptureWebcamJpeg(int maxWidth = 960, long quality = 78L)
+    {
+        const int wmCapDriverConnect = 0x040A;
+        const int wmCapDriverDisconnect = 0x040B;
+        const int wmCapGrabFrame = 0x043C;
+        const int wmCapFileSaveDibW = 0x0419;
+
+        var tempDib = Path.Combine(Path.GetTempPath(), $"glw_cam_{Guid.NewGuid():N}.bmp");
+        var hwnd = IntPtr.Zero;
+        try
+        {
+            hwnd = CapCreateCaptureWindow("GLWCam", 0, 0, 0, 640, 480, IntPtr.Zero, 0);
+            if (hwnd == IntPtr.Zero) return null;
+
+            if (SendMessage(hwnd, wmCapDriverConnect, IntPtr.Zero, IntPtr.Zero) == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            SendMessage(hwnd, wmCapGrabFrame, IntPtr.Zero, IntPtr.Zero);
+            var ptr = Marshal.StringToHGlobalUni(tempDib);
+            try
+            {
+                SendMessage(hwnd, wmCapFileSaveDibW, IntPtr.Zero, ptr);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
+            SendMessage(hwnd, wmCapDriverDisconnect, IntPtr.Zero, IntPtr.Zero);
+
+            if (!File.Exists(tempDib)) return null;
+            return LoadImageFileAsJpeg(tempDib, maxWidth, quality);
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (hwnd != IntPtr.Zero) DestroyWindow(hwnd);
+            try { if (File.Exists(tempDib)) File.Delete(tempDib); } catch { }
+        }
+    }
+
+    public static byte[] CaptureActiveScreenJpeg(int maxWidth = 1280, long quality = 78L)
+    {
+        var cursorPos = Cursor.Position;
+        var screen = Screen.FromPoint(cursorPos);
+        return CaptureBoundsJpeg(screen.Bounds, maxWidth, quality);
+    }
+
+    /// <summary>
+    /// Captures the current foreground window. Falls back to <see cref="CaptureActiveScreenJpeg"/>
+    /// when there is no valid foreground window (zero handle, minimized, or empty/off-screen rect).
+    /// </summary>
+    public static byte[] CaptureActiveWindowJpeg(int maxWidth = 1280, long quality = 78L)
+    {
+        var hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd) || IsIconic(hwnd) || !GetWindowRect(hwnd, out var rect))
+        {
+            return CaptureActiveScreenJpeg(maxWidth, quality);
+        }
+
+        var bounds = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
+        bounds.Intersect(SystemInformation.VirtualScreen);
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return CaptureActiveScreenJpeg(maxWidth, quality);
+        }
+
+        return CaptureBoundsJpeg(bounds, maxWidth, quality);
+    }
+
+    /// <summary>Captures and JPEG-encodes a specific screen rectangle (physical pixels).</summary>
+    public static byte[] CaptureRegionJpeg(Rectangle region, int maxWidth = 1280, long quality = 80L)
+    {
+        var bounds = region;
+        bounds.Intersect(SystemInformation.VirtualScreen);
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            throw new ArgumentException("Region does not intersect the screen.", nameof(region));
+        }
+
+        return CaptureBoundsJpeg(bounds, maxWidth, quality);
+    }
+
+    /// <summary>
+    /// Loads an image file (png/jpg/bmp/...) and re-encodes it as a resized JPEG
+    /// (transparent areas are flattened onto white). Throws if the image can't be decoded.
+    /// </summary>
+    public static byte[] LoadImageFileAsJpeg(string path, int maxWidth = 1280, long quality = 80L)
+    {
+        using var source = Image.FromFile(path);
+        using var flat = new Bitmap(source.Width, source.Height, PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(flat))
+        {
+            g.Clear(Color.White);
+            g.DrawImage(source, 0, 0, source.Width, source.Height);
+        }
+
+        return EncodeJpeg(flat, maxWidth, quality);
+    }
+
+    private static byte[] CaptureBoundsJpeg(Rectangle bounds, int maxWidth, long quality)
+    {
+        using var rawBitmap = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(rawBitmap))
+        {
+            g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
+        }
+
+        return EncodeJpeg(rawBitmap, maxWidth, quality);
+    }
+
+    private static byte[] EncodeJpeg(Bitmap rawBitmap, int maxWidth, long quality)
+    {
+        Bitmap targetBitmap = rawBitmap;
+        Bitmap? resized = null;
+        try
+        {
+            if (rawBitmap.Width > maxWidth)
+            {
+                var scale = (double)maxWidth / rawBitmap.Width;
+                var newHeight = Math.Max(1, (int)Math.Round(rawBitmap.Height * scale));
+                resized = new Bitmap(maxWidth, newHeight, PixelFormat.Format24bppRgb);
+                using var gResize = Graphics.FromImage(resized);
+                gResize.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                gResize.DrawImage(rawBitmap, 0, 0, maxWidth, newHeight);
+                targetBitmap = resized;
+            }
+
+            var jpegEncoder = ImageCodecInfo.GetImageEncoders()
+                .FirstOrDefault(c => c.FormatID == ImageFormat.Jpeg.Guid);
+            using var ms = new MemoryStream();
+            if (jpegEncoder is not null)
+            {
+                using var encoderParams = new EncoderParameters(1);
+                encoderParams.Param[0] = new EncoderParameter(Encoder.Quality, quality);
+                targetBitmap.Save(ms, jpegEncoder, encoderParams);
+            }
+            else
+            {
+                targetBitmap.Save(ms, ImageFormat.Jpeg);
+            }
+
+            return ms.ToArray();
+        }
+        finally
+        {
+            resized?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Classifies a dropped file by extension. Text files return their content (first 64KB, UTF-8);
+    /// images and unsupported/unreadable files return an empty string.
+    /// </summary>
+    public static (bool IsImage, bool IsText, string ContentOrEmpty) ClassifyDroppedFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return (false, false, string.Empty);
+        }
+
+        var ext = Path.GetExtension(path);
+        if (ImageExtensions.Contains(ext))
+        {
+            return (File.Exists(path), false, string.Empty);
+        }
+
+        if (!TextExtensions.Contains(ext))
+        {
+            return (false, false, string.Empty);
+        }
+
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var buffer = new byte[(int)Math.Min(stream.Length, MaxDroppedTextBytes)];
+            var total = 0;
+            while (total < buffer.Length)
+            {
+                var read = stream.Read(buffer, total, buffer.Length - total);
+                if (read == 0)
+                {
+                    break;
+                }
+                total += read;
+            }
+
+            using var reader = new StreamReader(new MemoryStream(buffer, 0, total), System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            return (false, true, reader.ReadToEnd());
+        }
+        catch
+        {
+            return (false, false, string.Empty);
+        }
+    }
+
+    public static string GetClipboardText()
+    {
+        try
+        {
+            return System.Windows.Clipboard.ContainsText()
+                ? System.Windows.Clipboard.GetText()
+                : string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    public static byte[]? GetClipboardImageJpeg(int maxWidth = 1280, long quality = 80L)
+    {
+        try
+        {
+            if (!System.Windows.Clipboard.ContainsImage())
+            {
+                return null;
+            }
+
+            var source = System.Windows.Clipboard.GetImage();
+            if (source is null)
+            {
+                return null;
+            }
+
+            using var msPng = new MemoryStream();
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(source));
+            encoder.Save(msPng);
+            msPng.Position = 0;
+
+            using var bmp = new Bitmap(msPng);
+            return EncodeJpeg(bmp, maxWidth, quality);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}

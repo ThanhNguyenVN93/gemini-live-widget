@@ -1,0 +1,17 @@
+# .NET build artifacts
+bin/
+obj/
+artifacts/
+*.user
+*.suo
+*.cache
+
+# Visual Studio / Rider
+.vs/
+.idea/
+
+# Local secrets & runtime state
+settings.json
+usage.json
+.env
+.claude-task.md

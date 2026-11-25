@@ -1,0 +1,58 @@
+namespace GeminiLiveWidget.Models;
+
+/// <summary>
+/// User-configurable settings persisted locally (with DPAPI-encrypted API key).
+/// </summary>
+public sealed class AppSettings
+{
+    public string EncryptedApiKey { get; set; } = string.Empty;
+    public string Model { get; set; } = "models/gemini-2.5-flash-native-audio-preview-12-2025";
+    public string Voice { get; set; } = "Aoede";
+    public string SystemInstruction { get; set; } =
+        "Trả lời ngắn gọn, súc tích, tự nhiên bằng tiếng Việt, không đọc ký tự markdown.";
+
+    public string Language { get; set; } = "vi";
+
+    public int InputDeviceIndex { get; set; } = -1;
+    public int OutputDeviceIndex { get; set; } = -1;
+
+    public string ToggleHotkey { get; set; } = "Alt+Space";
+    public string MuteHotkey { get; set; } = "Alt+M";
+    public string ScreenCaptureHotkey { get; set; } = "Alt+S";
+    public string QuickAskHotkey { get; set; } = "Alt+Q";
+
+    public bool AlwaysOnTop { get; set; } = true;
+    public bool StartWithWindows { get; set; } = false;
+    public double? WindowLeft { get; set; }
+    public double? WindowTop { get; set; }
+
+    public bool EnableGoogleSearch { get; set; } = true;
+    public bool AutoReconnect { get; set; } = true;
+    public int DailyTokenWarningLimit { get; set; } = 500_000;
+
+    public bool EnableSilenceGate { get; set; } = false;
+    public float SilenceGateThreshold { get; set; } = 0.02f;
+    public bool EnableVolumeDucking { get; set; } = false;
+    public bool EnableSoundCues { get; set; } = true;
+    public bool CaptureSystemAudio { get; set; } = false;
+    public bool CaptureActiveWindowOnly { get; set; } = false;
+    public bool EnableLocalTools { get; set; } = false;
+    public bool ShowSubtitles { get; set; } = false;
+    public bool MiniOrbMode { get; set; } = false;
+    public bool PushToTalk { get; set; } = false;
+
+    // Batch 1 & 2 additions
+    public bool DictationMode { get; set; } = false;
+    public bool SnapToEdge { get; set; } = true;
+    public bool EnableWakeWord { get; set; } = false;
+    public string WakeWordPhrase { get; set; } = "Hey Gemini";
+    public bool EnableCallAwareMute { get; set; } = false;
+    public string Theme { get; set; } = "DarkGlass";
+    public double WindowOpacity { get; set; } = 0.92;
+    public string KnowledgeBaseFolder { get; set; } = string.Empty;
+    public string ObsidianVaultPath { get; set; } = string.Empty;
+    public string PinnedContext { get; set; } = string.Empty;
+    public bool CompactPillMode { get; set; } = false;
+    public bool EnableContextPersona { get; set; } = false;
+    public string WebhookUrl { get; set; } = string.Empty;
+}

@@ -1,0 +1,615 @@
+using System.IO;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using GeminiLiveWidget.Models;
+using GeminiLiveWidget.Services;
+
+namespace SelfTest;
+
+internal static class Program
+{
+    private static int _passed;
+    private static int _failed;
+
+    private static void Assert(bool condition, string name)
+    {
+        if (condition)
+        {
+            _passed++;
+            Console.WriteLine($"[PASS] {name}");
+        }
+        else
+        {
+            _failed++;
+            Console.Error.WriteLine($"[FAIL] {name}");
+        }
+    }
+
+    private static int Main()
+    {
+        TestSettingsStoreDpapi();
+        TestGeminiLiveProtocol();
+        TestLocalizationKeyParity();
+        TestHotkeyParsing();
+        TestAudioRms();
+        TestUpdateService();
+        TestWave1Protocol();
+        TestUsageTracker();
+        TestSilenceGateRms();
+        TestClassifyDroppedFile();
+        TestHistoryService();
+        TestLocalToolsService();
+        TestWave3Protocol();
+        TestWave3LocalizationKeys();
+        TestWave4Features();
+
+        Console.WriteLine($"\nSummary: {_passed} passed, {_failed} failed.");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    private static void TestSettingsStoreDpapi()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "glw-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SettingsStore(tempDir);
+            var originalKey = "AIzaSyTestKey_1234567890";
+            var encrypted = SettingsStore.EncryptApiKey(originalKey);
+            Assert(!string.IsNullOrEmpty(encrypted) && encrypted != originalKey, "DPAPI encrypts API key");
+            Assert(SettingsStore.DecryptApiKey(encrypted) == originalKey, "DPAPI round-trip decrypts API key");
+
+            var settings = new AppSettings
+            {
+                EncryptedApiKey = encrypted,
+                Voice = "Kore",
+                Language = "en",
+                WindowLeft = 123.5,
+                WindowTop = 45.0
+            };
+            store.Save(settings);
+            var loaded = store.Load();
+            Assert(loaded.Voice == "Kore" && loaded.Language == "en" && loaded.WindowLeft == 123.5, "SettingsStore save/load");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    private static void TestGeminiLiveProtocol()
+    {
+        var uri = GeminiLiveProtocol.BuildWebSocketUri("abc+123");
+        Assert(uri.AbsoluteUri.Contains("key=abc%2B123", StringComparison.Ordinal), "BuildWebSocketUri escapes API key");
+
+        var setup = GeminiLiveProtocol.BuildSetupMessage("gemini-2.5-flash", "Puck", "Be concise");
+        Assert(setup.Contains("models/gemini-2.5-flash", StringComparison.Ordinal) && setup.Contains("Puck", StringComparison.Ordinal),
+            "BuildSetupMessage includes normalized model and voice");
+        Assert(setup.Contains("\"inputAudioTranscription\":{}", StringComparison.Ordinal) &&
+               setup.Contains("\"outputAudioTranscription\":{}", StringComparison.Ordinal),
+            "BuildSetupMessage enables input/output audio transcription");
+
+        var audioMsg = GeminiLiveProtocol.BuildRealtimeAudioMessage([1, 2, 3, 4], 4);
+        Assert(audioMsg.Contains("audio/pcm;rate=16000", StringComparison.Ordinal), "BuildRealtimeAudioMessage mimeType");
+
+        var imgMsg = GeminiLiveProtocol.BuildRealtimeImageMessage([0xFF, 0xD8, 0xFF]);
+        Assert(imgMsg.Contains("image/jpeg", StringComparison.Ordinal), "BuildRealtimeImageMessage mimeType");
+
+        var textMsg = GeminiLiveProtocol.BuildClientTextMessage("Hello");
+        Assert(textMsg.Contains("Hello", StringComparison.Ordinal) && textMsg.Contains("turnComplete", StringComparison.Ordinal),
+            "BuildClientTextMessage structure");
+
+        var setupResp = GeminiLiveProtocol.ParseServerMessage("{\"setupComplete\":{}}");
+        Assert(setupResp.IsSetupComplete, "ParseServerMessage detects setupComplete");
+
+        var interruptResp = GeminiLiveProtocol.ParseServerMessage("{\"serverContent\":{\"interrupted\":true}}");
+        Assert(interruptResp.IsInterrupted, "ParseServerMessage detects interrupted (barge-in)");
+
+        var audioB64 = Convert.ToBase64String([10, 20, 30, 40]);
+        var audioResp = GeminiLiveProtocol.ParseServerMessage(
+            $"{{\"serverContent\":{{\"modelTurn\":{{\"parts\":[{{\"inlineData\":{{\"mimeType\":\"audio/pcm;rate=24000\",\"data\":\"{audioB64}\"}}}}]}}}}}}");
+        Assert(audioResp.AudioChunks.Count == 1 && audioResp.AudioChunks[0].Length == 4,
+            "ParseServerMessage extracts PCM 24kHz audio chunk");
+
+        var transcriptResp = GeminiLiveProtocol.ParseServerMessage(
+            "{\"serverContent\":{\"inputTranscription\":{\"text\":\"Xin chào\"},\"outputTranscription\":{\"text\":\" Hello there\"}}}");
+        Assert(transcriptResp.InputTranscript == "Xin chào" && transcriptResp.OutputTranscript == " Hello there" &&
+               transcriptResp.ErrorMessage is null,
+            "ParseServerMessage extracts input/output transcription");
+        Assert(audioResp.InputTranscript is null && audioResp.OutputTranscript is null,
+            "ParseServerMessage transcripts null when absent");
+
+        var modelsUri = GeminiLiveProtocol.BuildModelsListUri("abc+123");
+        Assert(modelsUri.AbsoluteUri.StartsWith("https://generativelanguage.googleapis.com/v1beta/models?", StringComparison.Ordinal) &&
+               modelsUri.AbsoluteUri.Contains("key=abc%2B123", StringComparison.Ordinal),
+            "BuildModelsListUri escapes API key");
+
+        const string modelsJson = """
+            {
+              "models": [
+                { "name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent", "countTokens"] },
+                { "name": "models/gemini-2.0-flash-live-001", "supportedGenerationMethods": ["bidiGenerateContent"] },
+                { "name": "models/gemini-2.5-flash-native-audio-preview-12-2025", "supportedGenerationMethods": ["countTokens", "BIDIGENERATECONTENT"] },
+                { "name": "models/no-methods" },
+                { "supportedGenerationMethods": ["bidiGenerateContent"] }
+              ]
+            }
+            """;
+        var liveModels = GeminiLiveProtocol.ParseLiveModels(modelsJson);
+        Assert(liveModels.Count == 2 &&
+               liveModels.Contains("models/gemini-2.0-flash-live-001") &&
+               liveModels.Contains("models/gemini-2.5-flash-native-audio-preview-12-2025"),
+            "ParseLiveModels filters bidiGenerateContent models (case-insensitive)");
+        Assert(GeminiLiveProtocol.ParseLiveModels("not json").Count == 0 &&
+               GeminiLiveProtocol.ParseLiveModels("{}").Count == 0,
+            "ParseLiveModels handles malformed/empty input");
+    }
+
+    private static void TestWave1Protocol()
+    {
+        var plain = GeminiLiveProtocol.BuildSetupMessage("gemini-2.5-flash", "Puck", "Be concise");
+        Assert(plain.Contains("\"contextWindowCompression\":{\"slidingWindow\":{}}", StringComparison.Ordinal),
+            "BuildSetupMessage enables sliding-window context compression");
+        Assert(plain.Contains("\"sessionResumption\":{}", StringComparison.Ordinal),
+            "BuildSetupMessage requests session resumption without handle");
+        Assert(!plain.Contains("googleSearch", StringComparison.Ordinal) && !plain.Contains("\"tools\"", StringComparison.Ordinal),
+            "BuildSetupMessage omits tools when Google Search disabled");
+
+        var grounded = GeminiLiveProtocol.BuildSetupMessage(
+            "gemini-2.5-flash", "Puck", "Be concise", enableGoogleSearch: true, resumptionHandle: "handle-abc");
+        Assert(grounded.Contains("\"tools\":[{\"googleSearch\":{}}]", StringComparison.Ordinal),
+            "BuildSetupMessage includes googleSearch tool when enabled");
+        Assert(grounded.Contains("\"sessionResumption\":{\"handle\":\"handle-abc\"}", StringComparison.Ordinal),
+            "BuildSetupMessage includes resumption handle");
+
+        var usage = GeminiLiveProtocol.ParseServerMessage(
+            "{\"usageMetadata\":{\"promptTokenCount\":120,\"responseTokenCount\":80,\"totalTokenCount\":200}}");
+        Assert(usage.PromptTokens == 120 && usage.ResponseTokens == 80 && usage.TotalTokens == 200 && usage.ErrorMessage is null,
+            "ParseServerMessage extracts root-level usageMetadata");
+
+        var usageWithContent = GeminiLiveProtocol.ParseServerMessage(
+            "{\"serverContent\":{\"turnComplete\":true},\"usageMetadata\":{\"totalTokenCount\":42}}");
+        Assert(usageWithContent.IsTurnComplete && usageWithContent.TotalTokens == 42,
+            "ParseServerMessage extracts usageMetadata alongside serverContent");
+
+        var resumption = GeminiLiveProtocol.ParseServerMessage(
+            "{\"sessionResumptionUpdate\":{\"newHandle\":\"h-123\",\"resumable\":true}}");
+        Assert(resumption.ResumptionHandle == "h-123", "ParseServerMessage extracts sessionResumptionUpdate.newHandle");
+
+        var goAway = GeminiLiveProtocol.ParseServerMessage("{\"goAway\":{\"timeLeft\":\"10s\"}}");
+        Assert(goAway.IsGoAway && goAway.ErrorMessage is null, "ParseServerMessage detects goAway");
+
+        var none = GeminiLiveProtocol.ParseServerMessage("{\"setupComplete\":{}}");
+        Assert(!none.IsGoAway && none.ResumptionHandle is null && none.TotalTokens == 0,
+            "ParseServerMessage wave-1 fields default when absent");
+    }
+
+    private static void TestUsageTracker()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "glw-usage-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var now = new DateTime(2026, 11, 25, 10, 0, 0);
+            var tracker = new UsageTrackerService(tempDir, () => now);
+
+            var updates = 0;
+            tracker.UsageUpdated += _ => updates++;
+
+            tracker.RecordUsageMetadata(100, 50, 150);
+            tracker.RecordUsageMetadata(10, 5, 15);
+            tracker.RecordAudioSent(3200);
+            tracker.RecordAudioReceived(4800);
+            tracker.RecordImageSent();
+            tracker.RecordTextSent();
+            tracker.AddActiveSeconds(90);
+
+            var snap = tracker.GetSnapshot();
+            Assert(snap.Date == "2026-11-25" && snap.PromptTokens == 110 && snap.ResponseTokens == 55 && snap.TotalTokens == 165,
+                "UsageTracker accumulates token usage");
+            Assert(snap.ImagesSent == 1 && snap.TextMessagesSent == 1 && snap.TotalSeconds == 90 &&
+                   snap.EstimatedAudioBytesSent == 3200 && snap.EstimatedAudioBytesReceived == 4800,
+                "UsageTracker records images/text/seconds/audio bytes");
+            Assert(updates >= 5, "UsageTracker raises UsageUpdated");
+
+            tracker.Flush();
+            var reloaded = new UsageTrackerService(tempDir, () => now).GetSnapshot();
+            Assert(File.Exists(Path.Combine(tempDir, "usage.json")) &&
+                   reloaded.TotalTokens == 165 && reloaded.EstimatedAudioBytesSent == 3200 && reloaded.TotalSeconds == 90,
+                "UsageTracker persists to usage.json");
+
+            now = now.AddDays(1);
+            var rolled = tracker.GetSnapshot();
+            Assert(rolled.Date == "2026-11-26" && rolled.TotalTokens == 0 && rolled.ImagesSent == 0,
+                "UsageTracker auto-resets on new day");
+
+            tracker.RecordUsageMetadata(1, 1, 2);
+            tracker.ResetToday();
+            var reset = tracker.GetSnapshot();
+            Assert(reset.TotalTokens == 0 && reset.Date == "2026-11-26", "UsageTracker ResetToday clears counters");
+            Assert(new UsageTrackerService(tempDir, () => now).GetSnapshot().TotalTokens == 0,
+                "UsageTracker ResetToday persists");
+
+            var summary = UsageTrackerService.FormatSummary(snap);
+            Assert(summary.Contains("1", StringComparison.Ordinal) && summary.Contains('|'),
+                "UsageTracker FormatSummary produces usage line");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    private static void TestLocalizationKeyParity()
+    {
+        var enKeys = LocalizationService.EnglishTable.Keys.ToHashSet(StringComparer.Ordinal);
+        var viKeys = LocalizationService.VietnameseTable.Keys.ToHashSet(StringComparer.Ordinal);
+        Assert(enKeys.SetEquals(viKeys), "Localization EN/VI key parity");
+        Assert(enKeys.All(k => !string.IsNullOrWhiteSpace(LocalizationService.EnglishTable[k])), "Localization EN non-empty");
+        Assert(viKeys.All(k => !string.IsNullOrWhiteSpace(LocalizationService.VietnameseTable[k])), "Localization VI non-empty");
+    }
+
+    private static void TestHotkeyParsing()
+    {
+        Assert(HotkeyService.TryParseHotkey("Alt+Space", out var mod1, out var vk1) && mod1 == 0x0001 && vk1 == 0x20,
+            "TryParseHotkey Alt+Space");
+        Assert(HotkeyService.TryParseHotkey("Alt+M", out var mod2, out var vk2) && mod2 == 0x0001 && vk2 == 0x4D,
+            "TryParseHotkey Alt+M");
+        Assert(!HotkeyService.TryParseHotkey("InvalidKeyOnly", out _, out _),
+            "TryParseHotkey rejects invalid key");
+    }
+
+    private static void TestAudioRms()
+    {
+        var silence = new byte[64];
+        Assert(AudioService.ComputeRmsLevel(silence, silence.Length) == 0f, "ComputeRmsLevel silence is 0");
+
+        var loud = new byte[] { 0x00, 0x40, 0x00, 0x40 }; // +16384
+        Assert(AudioService.ComputeRmsLevel(loud, loud.Length) > 0.5f, "ComputeRmsLevel non-zero signal");
+    }
+
+    private static void TestSilenceGateRms()
+    {
+        Assert(AudioService.ComputeRawRms(new byte[64], 64) == 0f, "ComputeRawRms silence is 0");
+        Assert(AudioService.ComputeRawRms([0x10], 1) == 0f, "ComputeRawRms handles <2 bytes");
+
+        // Constant +16384 => RMS exactly 0.5.
+        var half = new byte[] { 0x00, 0x40, 0x00, 0x40, 0x00, 0x40 };
+        Assert(Math.Abs(AudioService.ComputeRawRms(half, half.Length) - 0.5f) < 1e-4f, "ComputeRawRms constant half-scale = 0.5");
+
+        // Quiet hiss (amplitude 100 ≈ 0.003) sits below the default 0.02 gate; speech-level audio above it.
+        var quiet = new byte[320];
+        for (var i = 0; i < quiet.Length; i += 2)
+        {
+            short s = (short)(i % 4 == 0 ? 100 : -100);
+            quiet[i] = (byte)(s & 0xFF);
+            quiet[i + 1] = (byte)((s >> 8) & 0xFF);
+        }
+
+        using var audio = new AudioService { EnableSilenceGate = true };
+        Assert(audio.EnableSilenceGate && Math.Abs(audio.SilenceGateThreshold - 0.02f) < 1e-6f,
+            "AudioService silence gate defaults (threshold 0.02)");
+        Assert(AudioService.ComputeRawRms(quiet, quiet.Length) < audio.SilenceGateThreshold,
+            "Silence gate: quiet audio below threshold");
+        Assert(AudioService.ComputeRawRms(half, half.Length) >= audio.SilenceGateThreshold,
+            "Silence gate: loud audio passes threshold");
+
+        audio.SilenceGateThreshold = 5f;
+        var clampedHigh = audio.SilenceGateThreshold;
+        audio.SilenceGateThreshold = -1f;
+        Assert(clampedHigh == 1f && audio.SilenceGateThreshold == 0f, "Silence gate threshold clamped to 0..1");
+    }
+
+    private static void TestClassifyDroppedFile()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "glw-drop-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var pngPath = Path.Combine(tempDir, "shot.PNG");
+            using (var bmp = new System.Drawing.Bitmap(40, 20))
+            {
+                bmp.SetPixel(1, 1, System.Drawing.Color.Red);
+                bmp.Save(pngPath, System.Drawing.Imaging.ImageFormat.Png);
+            }
+
+            var image = CaptureService.ClassifyDroppedFile(pngPath);
+            Assert(image.IsImage && !image.IsText && image.ContentOrEmpty.Length == 0,
+                "ClassifyDroppedFile detects image (case-insensitive ext)");
+
+            var jpeg = CaptureService.LoadImageFileAsJpeg(pngPath);
+            Assert(jpeg.Length > 4 && jpeg[0] == 0xFF && jpeg[1] == 0xD8, "LoadImageFileAsJpeg re-encodes PNG to JPEG");
+
+            var missingImage = CaptureService.ClassifyDroppedFile(Path.Combine(tempDir, "missing.jpg"));
+            Assert(!missingImage.IsImage && !missingImage.IsText, "ClassifyDroppedFile rejects missing image");
+
+            var txtPath = Path.Combine(tempDir, "notes.md");
+            File.WriteAllText(txtPath, "Xin chào Gemini");
+            var text = CaptureService.ClassifyDroppedFile(txtPath);
+            Assert(!text.IsImage && text.IsText && text.ContentOrEmpty == "Xin chào Gemini",
+                "ClassifyDroppedFile reads text file content");
+
+            var bigPath = Path.Combine(tempDir, "big.log");
+            File.WriteAllText(bigPath, new string('a', CaptureService.MaxDroppedTextBytes + 1000));
+            var big = CaptureService.ClassifyDroppedFile(bigPath);
+            Assert(big.IsText && big.ContentOrEmpty.Length == CaptureService.MaxDroppedTextBytes,
+                "ClassifyDroppedFile truncates text to 64KB");
+
+            var exePath = Path.Combine(tempDir, "tool.exe");
+            File.WriteAllBytes(exePath, [0x4D, 0x5A]);
+            var exe = CaptureService.ClassifyDroppedFile(exePath);
+            Assert(!exe.IsImage && !exe.IsText && exe.ContentOrEmpty.Length == 0,
+                "ClassifyDroppedFile rejects unsupported type");
+            Assert(!CaptureService.ClassifyDroppedFile("").IsText, "ClassifyDroppedFile handles empty path");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    private static void TestHistoryService()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "glw-hist-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var now = new DateTime(2026, 11, 25, 10, 0, 0);
+            var history = new HistoryService(tempDir, () => now);
+
+            Assert(history.ListRecentFiles().Count == 0, "HistoryService ListRecentFiles empty when no dir");
+            Assert(history.SaveSession("   ") is null, "HistoryService ignores empty transcript");
+
+            var first = history.SaveSession("Bạn: Xin chào\n\nGemini: Chào bạn!");
+            Assert(first is not null && Path.GetFileName(first) == "2026-11-25_100000.md" &&
+                   File.ReadAllText(first) == "Bạn: Xin chào\n\nGemini: Chào bạn!",
+                "HistoryService SaveSession writes yyyy-MM-dd_HHmmss.md (UTF-8)");
+
+            var collision = history.SaveSession("second");
+            Assert(collision is not null && Path.GetFileName(collision) == "2026-11-25_100000_2.md",
+                "HistoryService SaveSession avoids filename collisions");
+
+            now = now.AddMinutes(5);
+            var latest = history.SaveSession("third");
+
+            var recent = history.ListRecentFiles();
+            Assert(recent.Count == 3 && recent[0] == latest, "HistoryService ListRecentFiles newest first");
+            Assert(history.ListRecentFiles(2).Count == 2 && history.ListRecentFiles(0).Count == 0,
+                "HistoryService ListRecentFiles honors maxCount");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    private static string RunTool(string name, string argsJson)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(argsJson);
+        var result = LocalToolsService.ExecuteToolAsync(name, doc.RootElement.Clone()).GetAwaiter().GetResult();
+        return System.Text.Json.JsonSerializer.Serialize(result);
+    }
+
+    private static void TestLocalToolsService()
+    {
+        var time = RunTool("get_current_time", "{}");
+        Assert(time.Contains("\"ok\":true", StringComparison.Ordinal) &&
+               time.Contains(DateTime.Now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal) &&
+               time.Contains("\"timeZone\"", StringComparison.Ordinal),
+            "LocalTools get_current_time returns local date & timezone");
+
+        var fileUrl = RunTool("open_url", "{\"url\":\"file:///C:/Windows/win.ini\"}");
+        Assert(fileUrl.Contains("\"ok\":false", StringComparison.Ordinal), "LocalTools open_url rejects file://");
+        var jsUrl = RunTool("open_url", "{\"url\":\"javascript:alert(1)\"}");
+        var noUrl = RunTool("open_url", "{}");
+        Assert(jsUrl.Contains("\"ok\":false", StringComparison.Ordinal) && noUrl.Contains("\"ok\":false", StringComparison.Ordinal),
+            "LocalTools open_url rejects javascript:/missing URL");
+        Assert(LocalToolsService.IsAllowedUrl("https://example.com/a?b=1", out _) &&
+               LocalToolsService.IsAllowedUrl("http://example.com", out _) &&
+               !LocalToolsService.IsAllowedUrl("ftp://example.com", out _) &&
+               !LocalToolsService.IsAllowedUrl("example.com", out _),
+            "LocalTools IsAllowedUrl accepts only absolute http(s)");
+
+        var evilExe = RunTool("open_app", "{\"app\":\"C:\\\\Temp\\\\evil.exe\"}");
+        var powershell = RunTool("open_app", "{\"app\":\"powershell\"}");
+        var traversal = RunTool("open_app", "{\"app\":\"..\\\\notepad\"}");
+        Assert(evilExe.Contains("\"ok\":false", StringComparison.Ordinal) &&
+               powershell.Contains("\"ok\":false", StringComparison.Ordinal) &&
+               traversal.Contains("\"ok\":false", StringComparison.Ordinal),
+            "LocalTools open_app rejects arbitrary executables");
+        Assert(LocalToolsService.TryResolveApp("Notepad", out var exe) && exe == "notepad.exe" &&
+               LocalToolsService.TryResolveApp("calc.exe", out var calc) && calc == "calc.exe",
+            "LocalTools open_app allowlist resolves safe utilities");
+
+        var unknown = RunTool("format_disk", "{}");
+        Assert(unknown.Contains("\"ok\":false", StringComparison.Ordinal), "LocalTools rejects unknown tool");
+
+        var declarations = System.Text.Json.JsonSerializer.Serialize(LocalToolsService.GetToolDeclarations());
+        Assert(declarations.Contains("\"get_current_time\"", StringComparison.Ordinal) &&
+               declarations.Contains("\"copy_to_clipboard\"", StringComparison.Ordinal) &&
+               declarations.Contains("\"open_url\"", StringComparison.Ordinal) &&
+               declarations.Contains("\"open_app\"", StringComparison.Ordinal) &&
+               declarations.Contains("\"enum\":[", StringComparison.Ordinal),
+            "LocalTools GetToolDeclarations lists all 4 tools");
+    }
+
+    private static void TestWave3Protocol()
+    {
+        var withTools = GeminiLiveProtocol.BuildSetupMessage("gemini-2.5-flash", "Puck", "x", enableLocalTools: true);
+        Assert(withTools.Contains("\"tools\":[{\"functionDeclarations\":[", StringComparison.Ordinal) &&
+               withTools.Contains("\"open_app\"", StringComparison.Ordinal) &&
+               !withTools.Contains("googleSearch", StringComparison.Ordinal),
+            "BuildSetupMessage includes functionDeclarations when local tools enabled");
+
+        var both = GeminiLiveProtocol.BuildSetupMessage("gemini-2.5-flash", "Puck", "x", enableGoogleSearch: true, enableLocalTools: true);
+        Assert(both.Contains("\"tools\":[{\"googleSearch\":{}},{\"functionDeclarations\":[", StringComparison.Ordinal),
+            "BuildSetupMessage combines googleSearch + functionDeclarations");
+
+        var response = GeminiLiveProtocol.BuildToolResponseMessage("fc-1", "get_current_time", new { ok = true, time = "10:00" });
+        using (var doc = System.Text.Json.JsonDocument.Parse(response))
+        {
+            var fr = doc.RootElement.GetProperty("toolResponse").GetProperty("functionResponses")[0];
+            Assert(fr.GetProperty("id").GetString() == "fc-1" &&
+                   fr.GetProperty("name").GetString() == "get_current_time" &&
+                   fr.GetProperty("response").GetProperty("output").GetProperty("ok").GetBoolean() &&
+                   fr.GetProperty("response").GetProperty("output").GetProperty("time").GetString() == "10:00",
+                "BuildToolResponseMessage structure");
+        }
+
+        var toolMsg = GeminiLiveProtocol.ParseServerMessage(
+            "{\"toolCall\":{\"functionCalls\":[{\"id\":\"fc-1\",\"name\":\"open_url\",\"args\":{\"url\":\"https://example.com\"}},{\"id\":\"fc-2\",\"name\":\"get_current_time\"},{\"id\":\"bad\"}]}}");
+        Assert(toolMsg.ErrorMessage is null && toolMsg.ToolCalls is { Count: 2 } calls &&
+               calls[0].Id == "fc-1" && calls[0].Name == "open_url" &&
+               calls[0].Args.GetProperty("url").GetString() == "https://example.com" &&
+               calls[1].Name == "get_current_time" && calls[1].Args.ValueKind == System.Text.Json.JsonValueKind.Object,
+            "ParseServerMessage extracts toolCall.functionCalls");
+
+        var plain = GeminiLiveProtocol.ParseServerMessage("{\"serverContent\":{\"turnComplete\":true}}");
+        Assert(plain.ToolCalls is null, "ParseServerMessage ToolCalls null when absent");
+    }
+
+    private static void TestWave3LocalizationKeys()
+    {
+        string[] keys =
+        [
+            "LblSilenceGate", "LblVolumeDucking", "LblSoundCues", "LblCaptureSystemAudio", "LblCaptureActiveWindow",
+            "LblEnableLocalTools", "LblShowSubtitles", "LblMiniOrb", "LblPushToTalk",
+            "TipSnip", "TipLiveVision", "TipOrb", "TipSubtitles", "DropSent", "DropUnsupported"
+        ];
+        Assert(keys.All(k => LocalizationService.EnglishTable.ContainsKey(k) && LocalizationService.VietnameseTable.ContainsKey(k)),
+            "Localization Wave 3 keys present in EN & VI");
+        Assert(LocalizationService.EnglishTable["DropSent"].Contains("{0}", StringComparison.Ordinal) &&
+               LocalizationService.VietnameseTable["DropSent"].Contains("{0}", StringComparison.Ordinal),
+            "Localization DropSent has {0} placeholder in EN & VI");
+    }
+
+    private static void TestUpdateService()
+    {
+        var v1 = UpdateService.ParseVersion("v1.2.3");
+        var v2 = UpdateService.ParseVersion("1.2.4");
+        Assert(v1 == new Version(1, 2, 3) && v2 is not null && UpdateService.IsNewer(v2, v1!), "ParseVersion & IsNewer");
+
+        var svc = new UpdateService();
+        var releaseJson = """
+        {
+          "tag_name": "v1.2.0",
+          "draft": false,
+          "prerelease": false,
+          "assets": [
+            { "name": "GeminiLiveWidget-v1.2.0-win-x64.zip", "browser_download_url": "https://github.com/kiemt/gemini-live-widget/releases/download/v1.2.0/GeminiLiveWidget-v1.2.0-win-x64.zip" },
+            { "name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/kiemt/gemini-live-widget/releases/download/v1.2.0/SHA256SUMS.txt" }
+          ]
+        }
+        """;
+        var parsed = svc.ParseRelease(releaseJson);
+        Assert(parsed is not null && parsed.Version == new Version(1, 2, 0), "ParseRelease valid release");
+
+        var sha = UpdateService.ParseSha256(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  GeminiLiveWidget-v1.2.0-win-x64.zip",
+            "GeminiLiveWidget-v1.2.0-win-x64.zip");
+        Assert(sha is not null && sha.Length == 64, "ParseSha256 extracts hash");
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "glw-upd-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var zipPath = Path.Combine(tempDir, "pkg.zip");
+            using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            {
+                var entry = archive.CreateEntry("GeminiLiveWidget.exe");
+                using var writer = new StreamWriter(entry.Open());
+                writer.Write("dummy-exe");
+            }
+
+            var outDir = Path.Combine(tempDir, "out");
+            var exePath = UpdateService.ExtractExe(zipPath, outDir);
+            Assert(File.Exists(exePath), "ExtractExe extracts target exe");
+
+            var traversalZip = Path.Combine(tempDir, "evil.zip");
+            using (var archive = ZipFile.Open(traversalZip, ZipArchiveMode.Create))
+            {
+                var entry = archive.CreateEntry("../../evil.exe");
+                using var writer = new StreamWriter(entry.Open());
+                writer.Write("evil");
+            }
+
+            var blocked = false;
+            try
+            {
+                UpdateService.ExtractExe(traversalZip, outDir);
+            }
+            catch (InvalidDataException)
+            {
+                blocked = true;
+            }
+            Assert(blocked, "ExtractExe blocks zip path-traversal");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    private static void TestWave4Features()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "glw-w4-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            File.WriteAllText(Path.Combine(tempDir, "notes.md"), "Gemini Live architecture uses WebSocket PCM 16kHz.");
+            var snippet = KnowledgeBaseService.BuildContextSnippet(tempDir, "WebSocket");
+            Assert(snippet.Contains("notes.md") && snippet.Contains("WebSocket"), "KnowledgeBaseService retrieves matching note");
+
+            var obsDir = Path.Combine(tempDir, "vault");
+            var notePath = HistoryService.AppendToObsidianDailyNote(obsDir, "Test dialogue", new DateTime(2026, 11, 25, 19, 30, 0));
+            Assert(notePath is not null && File.Exists(notePath) && File.ReadAllText(notePath).Contains("Test dialogue"),
+                "HistoryService.AppendToObsidianDailyNote writes daily note");
+
+            Assert(UsageTrackerService.EstimateCostUsd(1_000_000, 1_000_000) == 1.85m, "EstimateCostUsd calculates blended cost");
+            Assert(CallDetectorService.IsKnownCallProcessName("Zoom") && !CallDetectorService.IsKnownCallProcessName("notepad"),
+                "CallDetectorService recognizes call apps");
+
+            var (left, top) = CaptureService.EnsureVisibleOnAnyScreen(-99999, -99999, 420, 62);
+            Assert(left > -99999 && top > -99999, "EnsureVisibleOnAnyScreen recovers off-screen coordinates");
+
+            using var audio = new AudioService();
+            var wavPath = audio.StartRecording(tempDir);
+            Assert(audio.IsRecording && File.Exists(wavPath), "AudioService StartRecording creates WAV");
+            var stoppedPath = audio.StopRecording();
+            Assert(!audio.IsRecording && stoppedPath == wavPath, "AudioService StopRecording closes WAV");
+
+            using var badArgs = System.Text.Json.JsonDocument.Parse("""{"minutes": 0, "message": "x"}""");
+            var badRes = LocalToolsService.ExecuteToolAsync(LocalToolsService.SetReminderTool, badArgs.RootElement).GetAwaiter().GetResult();
+            Assert(System.Text.Json.JsonSerializer.Serialize(badRes).Contains("\"ok\":false"), "LocalTools set_reminder rejects invalid minutes");
+
+            DiagnosticsService.Clear();
+            DiagnosticsService.Log("Net", "wss://example.com?key=AIzaSecretKey12345678901234567890");
+            var diagText = DiagnosticsService.GetAllText();
+            Assert(diagText.Contains("key=***") && !diagText.Contains("AIzaSecretKey"), "DiagnosticsService redacts API key");
+
+            LocalToolsService.ConfiguredWebhookUrl = "file:///etc/passwd";
+            using var whArgs = System.Text.Json.JsonDocument.Parse("""{"content": "hello"}""");
+            var whRes = LocalToolsService.ExecuteToolAsync(LocalToolsService.SendWebhookTool, whArgs.RootElement).GetAwaiter().GetResult();
+            Assert(System.Text.Json.JsonSerializer.Serialize(whRes).Contains("\"ok\":false"), "LocalTools send_webhook rejects non-http URL");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+}

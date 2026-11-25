@@ -1,0 +1,588 @@
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using GeminiLiveWidget.Models;
+using GeminiLiveWidget.Services;
+
+namespace GeminiLiveWidget.Views;
+
+public partial class SettingsWindow : Window
+{
+    private const string DefaultModel = "models/gemini-2.5-flash-native-audio-preview-12-2025";
+    private static readonly TimeSpan PreviewTimeout = TimeSpan.FromSeconds(8);
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+
+    /// <summary>Built-in system-instruction presets (display name, prompt).</summary>
+    internal static readonly IReadOnlyList<(string Name, string Prompt)> BuiltInPresets =
+    [
+        ("Mặc định Tiếng Việt",
+            "Trả lời ngắn gọn, súc tích, tự nhiên bằng tiếng Việt, không đọc ký tự markdown."),
+        ("Tự động theo ngôn ngữ nói",
+            "Luôn trả lời bằng chính ngôn ngữ mà người dùng vừa nói (Việt hoặc Anh). Ngắn gọn, tự nhiên, không đọc ký tự markdown."),
+        ("Dev Helper",
+            "Bạn là trợ lý lập trình senior. Giải thích ngắn gọn, đi thẳng vào vấn đề, nêu nguyên nhân và cách sửa cụ thể. Khi nói về code, đọc tên hàm/biến rõ ràng, không đọc ký tự markdown."),
+        ("Luyện nói Tiếng Anh",
+            "You are a friendly English speaking coach. Reply in simple, natural English, keep answers short, gently correct the user's grammar and pronunciation mistakes, then ask a follow-up question to keep the conversation going."),
+        ("Phiên dịch song ngữ",
+            "Bạn là phiên dịch viên song ngữ Việt - Anh. Nếu người dùng nói tiếng Việt, hãy dịch sang tiếng Anh; nếu nói tiếng Anh, hãy dịch sang tiếng Việt. Chỉ đọc bản dịch, không giải thích thêm.")
+    ];
+
+    private readonly AppSettings _settings;
+    private readonly SettingsStore _store;
+    private readonly UsageTrackerService? _usageTracker;
+    private bool _isPreviewing;
+    private bool _isLoadingValues;
+
+    public event Action<AppSettings>? SettingsSaved;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    public SettingsWindow(AppSettings settings, SettingsStore store, UsageTrackerService? usageTracker = null)
+    {
+        InitializeComponent();
+        _settings = settings;
+        _store = store;
+        _usageTracker = usageTracker;
+
+        ApplyLabels();
+        PopulateOptions();
+        LoadValues();
+        RefreshUsageSummary();
+
+        if (usageTracker is not null)
+        {
+            usageTracker.UsageUpdated += OnUsageUpdated;
+            Closed += (_, _) => usageTracker.UsageUpdated -= OnUsageUpdated;
+        }
+        else
+        {
+            ResetUsageButton.IsEnabled = false;
+        }
+
+        Loaded += OnWindowLoaded;
+    }
+
+    private void OnUsageUpdated(UsageStats stats) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            UsageSummaryText.Text = UsageTrackerService.FormatSummary(stats);
+        });
+
+    private void RefreshUsageSummary()
+    {
+        if (_usageTracker is null)
+        {
+            UsageSummaryText.Text = string.Empty;
+            return;
+        }
+
+        var snap = _usageTracker.GetSnapshot();
+        var cost = UsageTrackerService.EstimateCostUsd(snap.PromptTokens, snap.ResponseTokens);
+        UsageSummaryText.Text = UsageTrackerService.FormatSummary(snap) +
+            "\n" + LocalizationService.Get("CostEstimateFormat",
+                snap.PromptTokens.ToString("N0"),
+                snap.ResponseTokens.ToString("N0"),
+                cost);
+    }
+
+    private void OnResetUsageClick(object sender, RoutedEventArgs e)
+    {
+        _usageTracker?.ResetToday();
+        RefreshUsageSummary();
+    }
+
+    private void OnPresetSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoadingValues)
+        {
+            return;
+        }
+
+        if (PresetBox.SelectedItem is ComboBoxItem { Tag: string prompt })
+        {
+            SystemPromptBox.Text = prompt;
+        }
+    }
+
+    private void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        // When opened from the system tray the window may not get real foreground activation,
+        // which prevents Vietnamese IMEs (UniKey/EVKey) from attaching to text inputs.
+        Activate();
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle != IntPtr.Zero)
+        {
+            SetForegroundWindow(handle);
+        }
+    }
+
+    private void SetStatus(string text) => StatusText.Text = text;
+
+    private void ApplyLabels()
+    {
+        Title = LocalizationService.Get("SettingsTitle");
+        LblApiKey.Text = LocalizationService.Get("LblApiKey");
+        LblModel.Text = LocalizationService.Get("LblModel");
+        LblVoice.Text = LocalizationService.Get("LblVoice");
+        LblSystemPrompt.Text = LocalizationService.Get("LblSystemPrompt");
+        LblInputDevice.Text = LocalizationService.Get("LblInputDevice");
+        LblOutputDevice.Text = LocalizationService.Get("LblOutputDevice");
+        LblToggleHotkey.Text = LocalizationService.Get("LblToggleHotkey");
+        LblMuteHotkey.Text = LocalizationService.Get("LblMuteHotkey");
+        LblScreenHotkey.Text = LocalizationService.Get("LblScreenHotkey");
+        LblLanguage.Text = LocalizationService.Get("LblLanguage");
+        LblPresets.Text = LocalizationService.Get("LblPresets");
+        LblUsageStats.Text = LocalizationService.Get("LblUsageStats");
+        ResetUsageButton.Content = LocalizationService.Get("BtnResetUsage");
+        GoogleSearchBox.Content = LocalizationService.Get("LblGoogleSearch");
+        GoogleSearchBox.ToolTip = LocalizationService.Get("TipGoogleSearch");
+        AutoReconnectBox.Content = LocalizationService.Get("LblAutoReconnect");
+        AutoReconnectBox.ToolTip = LocalizationService.Get("TipAutoReconnect");
+        StartWithWindowsBox.Content = LocalizationService.Get("LblStartWithWindows");
+        StartWithWindowsBox.ToolTip = LocalizationService.Get("TipStartWithWindows");
+        SetWrappedLabel(SilenceGateBox, "LblSilenceGate");
+        SilenceGateBox.ToolTip = LocalizationService.Get("TipSilenceGate");
+        SetWrappedLabel(VolumeDuckingBox, "LblVolumeDucking");
+        VolumeDuckingBox.ToolTip = LocalizationService.Get("TipVolumeDucking");
+        SetWrappedLabel(SoundCuesBox, "LblSoundCues");
+        SoundCuesBox.ToolTip = LocalizationService.Get("TipSoundCues");
+        SetWrappedLabel(SystemAudioBox, "LblCaptureSystemAudio");
+        SystemAudioBox.ToolTip = LocalizationService.Get("TipCaptureSystemAudio");
+        SetWrappedLabel(ActiveWindowBox, "LblCaptureActiveWindow");
+        ActiveWindowBox.ToolTip = LocalizationService.Get("TipCaptureActiveWindow");
+        SetWrappedLabel(LocalToolsBox, "LblEnableLocalTools");
+        LocalToolsBox.ToolTip = LocalizationService.Get("TipEnableLocalTools");
+        SetWrappedLabel(SubtitlesBox, "LblShowSubtitles");
+        SubtitlesBox.ToolTip = LocalizationService.Get("TipShowSubtitles");
+        SetWrappedLabel(MiniOrbBox, "LblMiniOrb");
+        MiniOrbBox.ToolTip = LocalizationService.Get("TipMiniOrb");
+        SetWrappedLabel(PushToTalkBox, "LblPushToTalk");
+        PushToTalkBox.ToolTip = LocalizationService.Get("TipPushToTalk");
+        SetWrappedLabel(DictationModeBox, "LblDictationMode");
+        DictationModeBox.ToolTip = LocalizationService.Get("TipDictationMode");
+        SetWrappedLabel(SnapToEdgeBox, "LblSnapToEdge");
+        SnapToEdgeBox.ToolTip = LocalizationService.Get("TipSnapToEdge");
+        SetWrappedLabel(WakeWordBox, "LblWakeWord");
+        WakeWordBox.ToolTip = LocalizationService.Get("TipWakeWord");
+        SetWrappedLabel(CallAwareMuteBox, "LblCallAwareMute");
+        CallAwareMuteBox.ToolTip = LocalizationService.Get("TipCallAwareMute");
+        LblQuickAskHotkey.Text = LocalizationService.Get("LblQuickAskHotkey");
+        LblTheme.Text = LocalizationService.Get("LblTheme");
+        LblOpacity.Text = LocalizationService.Get("LblOpacity");
+        LblKnowledgeFolder.Text = LocalizationService.Get("LblKnowledgeFolder");
+        LblObsidianVault.Text = LocalizationService.Get("LblObsidianVault");
+        LblPinnedContext.Text = LocalizationService.Get("LblPinnedContext");
+        SetWrappedLabel(CompactPillBox, "LblCompactPill");
+        CompactPillBox.ToolTip = LocalizationService.Get("TipCompactPill");
+        SetWrappedLabel(ContextPersonaBox, "LblContextPersona");
+        ContextPersonaBox.ToolTip = LocalizationService.Get("TipContextPersona");
+        LblWebhookUrl.Text = LocalizationService.Get("LblWebhookUrl");
+        LblSilenceThreshold.Text = LocalizationService.Get("LblSilenceThreshold");
+        BrowseKnowledgeButton.Content = LocalizationService.Get("BtnBrowse");
+        BrowseObsidianButton.Content = LocalizationService.Get("BtnBrowse");
+        ExportConfigButton.Content = LocalizationService.Get("BtnExportConfig");
+        ImportConfigButton.Content = LocalizationService.Get("BtnImportConfig");
+        DiagnosticsButton.Content = "🩺 " + LocalizationService.Get("BtnDiagnostics");
+        SaveButton.Content = LocalizationService.Get("BtnSave");
+        CancelButton.Content = LocalizationService.Get("BtnCancel");
+        FetchModelsButton.ToolTip = LocalizationService.Get("BtnFetchModels");
+        PreviewVoiceButton.Content = "🔊 " + LocalizationService.Get("BtnPreviewVoice");
+    }
+
+    private static void SetWrappedLabel(System.Windows.Controls.CheckBox box, string key)
+    {
+        var text = LocalizationService.Get(key);
+        box.Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+        box.ToolTip = text;
+    }
+
+    private void PopulateOptions()
+    {
+        ModelBox.Items.Add(DefaultModel);
+        ModelBox.Items.Add("models/gemini-2.0-flash-live-001");
+
+        foreach (var voice in new[] { "Aoede", "Kore", "Puck", "Charon", "Fenrir", "Leda", "Orus", "Zephyr" })
+        {
+            VoiceBox.Items.Add(voice);
+        }
+
+        foreach (var (name, prompt) in BuiltInPresets)
+        {
+            PresetBox.Items.Add(new ComboBoxItem { Tag = prompt, Content = name, ToolTip = prompt });
+        }
+
+        InputDeviceBox.Items.Add(new ComboBoxItem { Tag = -1, Content = LocalizationService.Get("DefaultDevice") });
+        foreach (var dev in AudioService.GetInputDevices())
+        {
+            InputDeviceBox.Items.Add(new ComboBoxItem { Tag = dev.Index, Content = dev.Name });
+        }
+
+        OutputDeviceBox.Items.Add(new ComboBoxItem { Tag = -1, Content = LocalizationService.Get("DefaultDevice") });
+        foreach (var dev in AudioService.GetOutputDevices())
+        {
+            OutputDeviceBox.Items.Add(new ComboBoxItem { Tag = dev.Index, Content = dev.Name });
+        }
+    }
+
+    private void LoadValues()
+    {
+        _isLoadingValues = true;
+        try
+        {
+            LoadValuesCore();
+        }
+        finally
+        {
+            _isLoadingValues = false;
+        }
+    }
+
+    private void LoadValuesCore()
+    {
+        ApiKeyBox.Password = SettingsStore.DecryptApiKey(_settings.EncryptedApiKey);
+        ModelBox.Text = _settings.Model;
+        VoiceBox.SelectedItem = _settings.Voice;
+        if (VoiceBox.SelectedIndex < 0)
+        {
+            VoiceBox.SelectedIndex = 0;
+        }
+
+        SystemPromptBox.Text = _settings.SystemInstruction;
+        ToggleHotkeyBox.Text = _settings.ToggleHotkey;
+        MuteHotkeyBox.Text = _settings.MuteHotkey;
+        ScreenHotkeyBox.Text = _settings.ScreenCaptureHotkey;
+        StartWithWindowsBox.IsChecked = _settings.StartWithWindows;
+        GoogleSearchBox.IsChecked = _settings.EnableGoogleSearch;
+        AutoReconnectBox.IsChecked = _settings.AutoReconnect;
+        SilenceGateBox.IsChecked = _settings.EnableSilenceGate;
+        VolumeDuckingBox.IsChecked = _settings.EnableVolumeDucking;
+        SoundCuesBox.IsChecked = _settings.EnableSoundCues;
+        SystemAudioBox.IsChecked = _settings.CaptureSystemAudio;
+        ActiveWindowBox.IsChecked = _settings.CaptureActiveWindowOnly;
+        LocalToolsBox.IsChecked = _settings.EnableLocalTools;
+        SubtitlesBox.IsChecked = _settings.ShowSubtitles;
+        MiniOrbBox.IsChecked = _settings.MiniOrbMode;
+        PushToTalkBox.IsChecked = _settings.PushToTalk;
+        DictationModeBox.IsChecked = _settings.DictationMode;
+        SnapToEdgeBox.IsChecked = _settings.SnapToEdge;
+        WakeWordBox.IsChecked = _settings.EnableWakeWord;
+        CallAwareMuteBox.IsChecked = _settings.EnableCallAwareMute;
+        QuickAskHotkeyBox.Text = _settings.QuickAskHotkey;
+        OpacitySlider.Value = Math.Clamp(_settings.WindowOpacity, 0.5, 1.0);
+        KnowledgeFolderBox.Text = _settings.KnowledgeBaseFolder;
+        ObsidianVaultBox.Text = _settings.ObsidianVaultPath;
+        PinnedContextBox.Text = _settings.PinnedContext;
+        CompactPillBox.IsChecked = _settings.CompactPillMode;
+        ContextPersonaBox.IsChecked = _settings.EnableContextPersona;
+        SilenceThresholdSlider.Value = Math.Clamp(_settings.SilenceGateThreshold, 0.005f, 0.10f);
+        WebhookUrlBox.Text = _settings.WebhookUrl;
+        SelectByTag(ThemeBox, _settings.Theme);
+
+        // Highlight the preset matching the current prompt (if any) without overwriting it.
+        PresetBox.SelectedItem = PresetBox.Items.OfType<ComboBoxItem>()
+            .FirstOrDefault(i => i.Tag is string p && string.Equals(p, _settings.SystemInstruction, StringComparison.Ordinal));
+
+        SelectByTag(InputDeviceBox, _settings.InputDeviceIndex);
+        SelectByTag(OutputDeviceBox, _settings.OutputDeviceIndex);
+        SelectByTag(LanguageBox, _settings.Language);
+    }
+
+    private static void SelectByTag<T>(System.Windows.Controls.ComboBox box, T tagValue)
+    {
+        foreach (var item in box.Items.OfType<ComboBoxItem>())
+        {
+            if (item.Tag is T typed && EqualityComparer<T>.Default.Equals(typed, tagValue))
+            {
+                box.SelectedItem = item;
+                return;
+            }
+        }
+
+        if (box.Items.Count > 0)
+        {
+            box.SelectedIndex = 0;
+        }
+    }
+
+    private void OnSaveClick(object sender, RoutedEventArgs e)
+    {
+        _settings.EncryptedApiKey = SettingsStore.EncryptApiKey(ApiKeyBox.Password);
+        _settings.Model = string.IsNullOrWhiteSpace(ModelBox.Text)
+            ? DefaultModel
+            : ModelBox.Text.Trim();
+        _settings.Voice = VoiceBox.SelectedItem?.ToString() ?? "Aoede";
+        _settings.SystemInstruction = SystemPromptBox.Text.Trim();
+        _settings.ToggleHotkey = ToggleHotkeyBox.Text.Trim();
+        _settings.MuteHotkey = MuteHotkeyBox.Text.Trim();
+        _settings.ScreenCaptureHotkey = ScreenHotkeyBox.Text.Trim();
+        _settings.StartWithWindows = StartWithWindowsBox.IsChecked == true;
+        _settings.EnableGoogleSearch = GoogleSearchBox.IsChecked == true;
+        _settings.AutoReconnect = AutoReconnectBox.IsChecked == true;
+        _settings.EnableSilenceGate = SilenceGateBox.IsChecked == true;
+        _settings.EnableVolumeDucking = VolumeDuckingBox.IsChecked == true;
+        _settings.EnableSoundCues = SoundCuesBox.IsChecked == true;
+        _settings.CaptureSystemAudio = SystemAudioBox.IsChecked == true;
+        _settings.CaptureActiveWindowOnly = ActiveWindowBox.IsChecked == true;
+        _settings.EnableLocalTools = LocalToolsBox.IsChecked == true;
+        _settings.ShowSubtitles = SubtitlesBox.IsChecked == true;
+        _settings.MiniOrbMode = MiniOrbBox.IsChecked == true;
+        _settings.PushToTalk = PushToTalkBox.IsChecked == true;
+        _settings.DictationMode = DictationModeBox.IsChecked == true;
+        _settings.SnapToEdge = SnapToEdgeBox.IsChecked == true;
+        _settings.EnableWakeWord = WakeWordBox.IsChecked == true;
+        _settings.EnableCallAwareMute = CallAwareMuteBox.IsChecked == true;
+        _settings.QuickAskHotkey = QuickAskHotkeyBox.Text.Trim();
+        _settings.WindowOpacity = Math.Clamp(OpacitySlider.Value, 0.5, 1.0);
+        _settings.KnowledgeBaseFolder = KnowledgeFolderBox.Text.Trim();
+        _settings.ObsidianVaultPath = ObsidianVaultBox.Text.Trim();
+        _settings.PinnedContext = PinnedContextBox.Text.Trim();
+        _settings.CompactPillMode = CompactPillBox.IsChecked == true;
+        _settings.EnableContextPersona = ContextPersonaBox.IsChecked == true;
+        _settings.SilenceGateThreshold = (float)Math.Clamp(SilenceThresholdSlider.Value, 0.005, 0.10);
+        _settings.WebhookUrl = WebhookUrlBox.Text.Trim();
+        if (ThemeBox.SelectedItem is ComboBoxItem themeItem && themeItem.Tag is string theme)
+        {
+            _settings.Theme = theme;
+        }
+
+        if (InputDeviceBox.SelectedItem is ComboBoxItem inItem && inItem.Tag is int inIdx)
+        {
+            _settings.InputDeviceIndex = inIdx;
+        }
+
+        if (OutputDeviceBox.SelectedItem is ComboBoxItem outItem && outItem.Tag is int outIdx)
+        {
+            _settings.OutputDeviceIndex = outIdx;
+        }
+
+        if (LanguageBox.SelectedItem is ComboBoxItem langItem && langItem.Tag is string lang)
+        {
+            _settings.Language = lang;
+        }
+
+        _store.Save(_settings);
+        SettingsSaved?.Invoke(_settings);
+        Close();
+    }
+
+    private void OnCancelClick(object sender, RoutedEventArgs e) => Close();
+
+    private async void OnFetchModelsClick(object sender, RoutedEventArgs e)
+    {
+        var apiKey = ApiKeyBox.Password.Trim();
+        if (string.IsNullOrEmpty(apiKey))
+        {
+            SetStatus(LocalizationService.Get("NoApiKey"));
+            return;
+        }
+
+        FetchModelsButton.IsEnabled = false;
+        try
+        {
+            var json = await Http.GetStringAsync(GeminiLiveProtocol.BuildModelsListUri(apiKey));
+            var models = GeminiLiveProtocol.ParseLiveModels(json);
+
+            var currentText = ModelBox.Text;
+            ModelBox.Items.Clear();
+            foreach (var model in models)
+            {
+                ModelBox.Items.Add(model);
+            }
+
+            if (ModelBox.Items.Count == 0)
+            {
+                ModelBox.Items.Add(DefaultModel);
+            }
+
+            ModelBox.Text = string.IsNullOrWhiteSpace(currentText) ? ModelBox.Items[0]?.ToString() ?? DefaultModel : currentText;
+            SetStatus(LocalizationService.Get("ModelsLoaded", models.Count));
+        }
+        catch (Exception ex)
+        {
+            // Never surface the request URI (it contains the API key).
+            var message = ex is HttpRequestException { StatusCode: { } status }
+                ? $"HTTP {(int)status}"
+                : ex.GetType().Name;
+            SetStatus(LocalizationService.Get("ModelsLoadFailed", message));
+        }
+        finally
+        {
+            FetchModelsButton.IsEnabled = true;
+        }
+    }
+
+    private async void OnPreviewVoiceClick(object sender, RoutedEventArgs e)
+    {
+        if (_isPreviewing)
+        {
+            return;
+        }
+
+        var apiKey = ApiKeyBox.Password.Trim();
+        if (string.IsNullOrEmpty(apiKey))
+        {
+            SetStatus(LocalizationService.Get("NoApiKey"));
+            return;
+        }
+
+        var model = string.IsNullOrWhiteSpace(ModelBox.Text) ? DefaultModel : ModelBox.Text.Trim();
+        var voice = VoiceBox.SelectedItem?.ToString() ?? "Aoede";
+        var outputIndex = OutputDeviceBox.SelectedItem is ComboBoxItem { Tag: int outIdx } ? outIdx : _settings.OutputDeviceIndex;
+
+        _isPreviewing = true;
+        PreviewVoiceButton.IsEnabled = false;
+        SetStatus(LocalizationService.Get("PreviewingVoice"));
+
+        using var timeoutCts = new CancellationTokenSource(PreviewTimeout);
+        var turnDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? error = null;
+
+        var client = new GeminiLiveClient();
+        var audio = new AudioService { IsMuted = true };
+        client.AudioReceived += audio.EnqueuePlaybackAudio;
+        client.TurnCompleted += () => turnDone.TrySetResult();
+        client.ErrorOccurred += msg =>
+        {
+            error ??= msg;
+            turnDone.TrySetResult();
+        };
+        client.Disconnected += () => turnDone.TrySetResult();
+
+        try
+        {
+            // Playback only: preview must work even when no microphone is available.
+            audio.StartPlaybackOnly(outputIndex);
+            await client.ConnectAsync(apiKey, model, voice, string.Empty, timeoutCts.Token);
+            await client.SendTextPromptAsync(LocalizationService.Get("PreviewVoicePrompt"));
+
+            await turnDone.Task.WaitAsync(timeoutCts.Token);
+
+            // Let buffered audio finish playing, still bounded by the overall timeout.
+            while (audio.HasBufferedPlaybackAudio && !timeoutCts.IsCancellationRequested)
+            {
+                await Task.Delay(100, CancellationToken.None);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 8s timeout reached: stop playback.
+        }
+        catch (Exception ex)
+        {
+            error ??= ex.Message;
+        }
+        finally
+        {
+            client.AudioReceived -= audio.EnqueuePlaybackAudio;
+            try { await client.DisconnectAsync(); } catch { }
+            client.Dispose();
+            audio.Dispose();
+
+            _isPreviewing = false;
+            PreviewVoiceButton.IsEnabled = true;
+            SetStatus(error is null ? string.Empty : $"{LocalizationService.Get("StateError")}: {error}");
+        }
+    }
+
+    private void OnBrowseKnowledgeClick(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFolderDialog();
+        if (dlg.ShowDialog(this) == true)
+        {
+            KnowledgeFolderBox.Text = dlg.FolderName;
+        }
+    }
+
+    private void OnBrowseObsidianClick(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFolderDialog();
+        if (dlg.ShowDialog(this) == true)
+        {
+            ObsidianVaultBox.Text = dlg.FolderName;
+        }
+    }
+
+    private void OnHotkeyPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.TextBox box) return;
+        e.Handled = true;
+
+        var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+        if (key is System.Windows.Input.Key.LeftAlt or System.Windows.Input.Key.RightAlt
+            or System.Windows.Input.Key.LeftCtrl or System.Windows.Input.Key.RightCtrl
+            or System.Windows.Input.Key.LeftShift or System.Windows.Input.Key.RightShift
+            or System.Windows.Input.Key.LWin or System.Windows.Input.Key.RWin)
+        {
+            return;
+        }
+
+        var mods = System.Windows.Input.Keyboard.Modifiers;
+        var parts = new List<string>();
+        if (mods.HasFlag(System.Windows.Input.ModifierKeys.Control)) parts.Add("Ctrl");
+        if (mods.HasFlag(System.Windows.Input.ModifierKeys.Alt)) parts.Add("Alt");
+        if (mods.HasFlag(System.Windows.Input.ModifierKeys.Shift)) parts.Add("Shift");
+        if (mods.HasFlag(System.Windows.Input.ModifierKeys.Windows)) parts.Add("Win");
+        parts.Add(key.ToString());
+        box.Text = string.Join("+", parts);
+    }
+
+    private void OnExportConfigClick(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "JSON (*.json)|*.json",
+            FileName = "gemini-live-widget-config.json"
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
+        var json = System.Text.Json.JsonSerializer.Serialize(_settings, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        var node = System.Text.Json.Nodes.JsonNode.Parse(json);
+        if (node is System.Text.Json.Nodes.JsonObject obj)
+        {
+            obj["EncryptedApiKey"] = "";
+        }
+        System.IO.File.WriteAllText(dlg.FileName, node?.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) ?? json);
+    }
+
+    private void OnImportConfigClick(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "JSON (*.json)|*.json" };
+        if (dlg.ShowDialog(this) != true) return;
+
+        try
+        {
+            var json = System.IO.File.ReadAllText(dlg.FileName);
+            var imported = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json);
+            if (imported is null) return;
+            imported.EncryptedApiKey = _settings.EncryptedApiKey;
+            _settings.Model = imported.Model;
+            _settings.Voice = imported.Voice;
+            _settings.SystemInstruction = imported.SystemInstruction;
+            _settings.Language = imported.Language;
+            _settings.Theme = imported.Theme;
+            _settings.WindowOpacity = imported.WindowOpacity;
+            _settings.EnableGoogleSearch = imported.EnableGoogleSearch;
+            _settings.AutoReconnect = imported.AutoReconnect;
+            _settings.EnableSilenceGate = imported.EnableSilenceGate;
+            _settings.SilenceGateThreshold = imported.SilenceGateThreshold;
+            _settings.EnableVolumeDucking = imported.EnableVolumeDucking;
+            _settings.EnableSoundCues = imported.EnableSoundCues;
+            _settings.CompactPillMode = imported.CompactPillMode;
+            _settings.EnableContextPersona = imported.EnableContextPersona;
+            LoadValues();
+        }
+        catch (Exception ex)
+        {
+            SetStatus(ex.Message);
+        }
+    }
+
+    private void OnDiagnosticsClick(object sender, RoutedEventArgs e)
+    {
+        new DiagnosticsWindow().Show();
+    }
+}

@@ -1,0 +1,27 @@
+<Window x:Class="GeminiLiveWidget.Views.RegionSnipWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Region Snip"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="#40000000"
+        ResizeMode="NoResize"
+        Topmost="True"
+        ShowInTaskbar="False"
+        WindowStartupLocation="Manual"
+        Cursor="Cross"
+        MouseLeftButtonDown="OnMouseLeftButtonDown"
+        MouseMove="OnMouseMove"
+        MouseLeftButtonUp="OnMouseLeftButtonUp"
+        MouseRightButtonUp="OnMouseRightButtonUp"
+        KeyDown="OnKeyDown">
+    <Canvas x:Name="SnipCanvas" Background="Transparent">
+        <Rectangle x:Name="SelectionRect"
+                   Visibility="Collapsed"
+                   Stroke="#3B82F6"
+                   StrokeThickness="2"
+                   StrokeDashArray="4 2"
+                   Fill="#263B82F6"
+                   IsHitTestVisible="False"/>
+    </Canvas>
+</Window>
