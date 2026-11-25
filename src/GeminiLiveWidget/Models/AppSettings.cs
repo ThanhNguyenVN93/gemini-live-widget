@@ -16,7 +16,7 @@ public sealed class AppSettings
     public int InputDeviceIndex { get; set; } = -1;
     public int OutputDeviceIndex { get; set; } = -1;
 
-    public string ToggleHotkey { get; set; } = "Alt+Space";
+    public string ToggleHotkey { get; set; } = "Ctrl+Alt+G";
     public string MuteHotkey { get; set; } = "Alt+M";
     public string ScreenCaptureHotkey { get; set; } = "Alt+S";
     public string QuickAskHotkey { get; set; } = "Alt+Q";

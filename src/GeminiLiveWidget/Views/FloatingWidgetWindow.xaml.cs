@@ -29,7 +29,6 @@ public partial class FloatingWidgetWindow : Window
     private readonly DispatcherTimer _callCheckTimer;
     private readonly StringBuilder _dictationBuffer = new();
     private HistoryWindow? _historyWindow;
-    private bool _contextSentThisSession;
 
     private const int MaxReconnectAttempts = 3;
     private const double PillWidth = 420;
@@ -187,12 +186,6 @@ public partial class FloatingWidgetWindow : Window
             SoundCueService.PlayCue(CueType.Connected, _settings.EnableSoundCues);
             DiagnosticsService.Log("Live", $"Connected ({_settings.Model}, {_settings.Voice})");
             SetState(WidgetState.Listening);
-
-            if (!_contextSentThisSession)
-            {
-                _contextSentThisSession = true;
-                _ = SendInitialContextAsync();
-            }
         });
 
         _liveClient.UsageMetadataReceived += (prompt, response, total) =>
@@ -428,7 +421,6 @@ public partial class FloatingWidgetWindow : Window
         }
 
         _sessionActive = false;
-        _contextSentThisSession = false;
         _dictationBuffer.Clear();
         SetLiveVision(false);
         ReleaseDucking();
@@ -502,36 +494,30 @@ public partial class FloatingWidgetWindow : Window
         Dispatcher.BeginInvoke(RestorePosition);
     }
 
-    private async Task SendInitialContextAsync()
+    private string BuildEffectiveSystemInstruction()
     {
-        var parts = new List<string>();
+        var sb = new System.Text.StringBuilder(_settings.SystemInstruction ?? string.Empty);
         if (_settings.EnableContextPersona)
         {
             var activeProc = CaptureService.GetActiveProcessName();
             if (!string.IsNullOrWhiteSpace(activeProc))
             {
-                parts.Add($"[Active App: {activeProc}]");
+                sb.Append($"\n[Active App: {activeProc}]");
             }
         }
         if (!string.IsNullOrWhiteSpace(_settings.PinnedContext))
         {
-            parts.Add("[Pinned Context]\n" + _settings.PinnedContext.Trim());
+            sb.Append($"\n[Pinned Context]\n{_settings.PinnedContext.Trim()}");
         }
-
         if (!string.IsNullOrWhiteSpace(_settings.KnowledgeBaseFolder))
         {
-            var kb = await Task.Run(() => KnowledgeBaseService.BuildContextSnippet(_settings.KnowledgeBaseFolder));
+            var kb = KnowledgeBaseService.BuildContextSnippet(_settings.KnowledgeBaseFolder);
             if (!string.IsNullOrWhiteSpace(kb))
             {
-                parts.Add("[Local Knowledge Base]\n" + kb);
+                sb.Append($"\n[Local Knowledge Base]\n{kb}");
             }
         }
-
-        if (parts.Count > 0 && _liveClient.IsConnected)
-        {
-            await _liveClient.SendTextPromptAsync(string.Join("\n\n", parts));
-            _usageTracker.RecordTextSent();
-        }
+        return sb.ToString().Trim();
     }
 
     public void OpenHistory()
@@ -656,17 +642,25 @@ public partial class FloatingWidgetWindow : Window
     private void ApplyTheme()
     {
         Opacity = Math.Clamp(_settings.WindowOpacity, 0.5, 1.0);
-        var (bgHex, borderHex, fgHex) = _settings.Theme switch
+        var (bgHex, borderHex, fgHex, btnBgHex, btnFgHex) = _settings.Theme switch
         {
-            "MidnightBlue" => ("#E60F172A", "#4438BDF8", "#F1F5F9"),
-            "MinimalLight" => ("#EBFFFFFF", "#330F172A", "#0F172A"),
-            "Neon" => ("#E6090D16", "#88A855F7", "#F0FDFA"),
-            _ => ("#E6111827", "#33FFFFFF", "#E2E8F0")
+            "MidnightBlue" => ("#E60F172A", "#4438BDF8", "#F1F5F9", "#1FFFFFFF", "#E2E8F0"),
+            "MinimalLight" => ("#EBDFE6EE", "#44334155", "#0F172A", "#220F172A", "#0F172A"),
+            "Neon" => ("#E6090D16", "#88A855F7", "#F0FDFA", "#1FFFFFFF", "#E2E8F0"),
+            _ => ("#E6111827", "#33FFFFFF", "#E2E8F0", "#1FFFFFFF", "#E2E8F0")
         };
 
         PillBorder.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(bgHex));
         PillBorder.BorderBrush = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(borderHex));
         StatusText.Foreground = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(fgHex));
+
+        var btnBg = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(btnBgHex));
+        var btnFg = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(btnFgHex));
+        foreach (var btn in new[] { MicButton, MuteButton, ScreenButton, SnipButton, LiveVisionButton, ClipboardButton, SubtitleButton, TranscriptButton, PinButton, OrbButton, SettingsButton, HideButton })
+        {
+            btn.Background = btnBg;
+            btn.Foreground = btnFg;
+        }
     }
 
     public void ApplySettings(AppSettings updated)
@@ -802,7 +796,7 @@ public partial class FloatingWidgetWindow : Window
                 apiKey,
                 _settings.Model,
                 _settings.Voice,
-                _settings.SystemInstruction,
+                BuildEffectiveSystemInstruction(),
                 enableGoogleSearch: _settings.EnableGoogleSearch,
                 enableLocalTools: _settings.EnableLocalTools);
         }

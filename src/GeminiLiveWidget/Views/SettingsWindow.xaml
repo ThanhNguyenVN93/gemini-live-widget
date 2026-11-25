@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Settings"
         Icon="pack://application:,,,/Assets/app.ico"
-        Width="480"
+        Width="540"
         Height="680"
         WindowStartupLocation="CenterScreen"
         ResizeMode="NoResize"
@@ -289,12 +289,16 @@
         </ScrollViewer>
 
         <Grid Grid.Row="1" Margin="0,12,0,0">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Left">
                 <Button x:Name="ExportConfigButton" Padding="10,6" Margin="0,0,6,0" Background="#1E293B" Foreground="#E2E8F0" BorderThickness="0" Click="OnExportConfigClick" Content="Export"/>
                 <Button x:Name="ImportConfigButton" Padding="10,6" Margin="0,0,6,0" Background="#1E293B" Foreground="#E2E8F0" BorderThickness="0" Click="OnImportConfigClick" Content="Import"/>
                 <Button x:Name="DiagnosticsButton" Padding="10,6" Background="#1E293B" Foreground="#E2E8F0" BorderThickness="0" Click="OnDiagnosticsClick" Content="🩺 Log"/>
             </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="8,0,0,0">
                 <Button x:Name="CancelButton"
                         Width="80"
                         Height="32"
