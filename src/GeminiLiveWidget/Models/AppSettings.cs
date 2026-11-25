@@ -69,4 +69,13 @@ public sealed class AppSettings
     public bool TranscriptSideBySide { get; set; }
     public string QuickActionHotkey { get; set; } = "Alt+A";
     public string QuickNoteHotkey { get; set; } = "Alt+N";
+
+    // 15-feature pack (Pass 1)
+    public bool AutoTheme { get; set; } = false;
+    public bool SilentMode { get; set; } = false;
+    public bool AutoDimWhenIdle { get; set; } = false;
+    public string CustomVocabulary { get; set; } = string.Empty;
+    public int RetentionDays { get; set; } = 30;
+    public string OcrHotkey { get; set; } = "Alt+Shift+C";
+    public string TranslateHotkey { get; set; } = "Alt+T";
 }

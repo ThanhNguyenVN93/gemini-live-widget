@@ -43,6 +43,8 @@ internal static class Program
         TestWave3LocalizationKeys();
         TestWave4Features();
         TestWave5Features();
+        TestPass1Features();
+        TestPass2Features();
 
         Console.WriteLine($"\nSummary: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
@@ -391,6 +393,188 @@ internal static class Program
                 Directory.Delete(tempDir, recursive: true);
             }
         }
+    }
+
+    private static void TestPass1Features()
+    {
+        var defaults = new AppSettings();
+        Assert(!defaults.AutoTheme && !defaults.SilentMode && !defaults.AutoDimWhenIdle &&
+               defaults.CustomVocabulary == string.Empty && defaults.RetentionDays == 30 &&
+               defaults.OcrHotkey == "Alt+Shift+C" && defaults.TranslateHotkey == "Alt+T",
+            "Pass1 AppSettings defaults");
+
+        string[] keys =
+        [
+            "BtnRunHealthCheck", "HealthCheckTitle", "HealthAllOk", "HealthIssueFound", "LblAutoTheme",
+            "LblSilentMode", "LblAutoDim", "LblVocabulary", "LblRetentionDays", "LblOcrHotkey",
+            "LblTranslateHotkey", "BtnResetPrompt", "BtnBookmark", "QaConvert", "OcrCopied",
+            "TrayQuickToggles", "TrayMacros", "MacroMeeting", "MacroCoding"
+        ];
+        Assert(keys.All(k => LocalizationService.EnglishTable.ContainsKey(k) && LocalizationService.VietnameseTable.ContainsKey(k)),
+            "Pass1 localization keys present in EN & VI");
+        Assert(LocalizationService.EnglishTable["HealthIssueFound"].Contains("{0}", StringComparison.Ordinal) &&
+               LocalizationService.VietnameseTable["HealthIssueFound"].Contains("{0}", StringComparison.Ordinal),
+            "HealthIssueFound has {0} placeholder in EN & VI");
+
+        var imageBody = GeminiLiveProtocol.BuildGenerateContentBodyWithImage([1, 2, 3], "Extract text");
+        var parts = System.Text.Json.Nodes.JsonNode.Parse(imageBody)?["contents"]?[0]?["parts"];
+        Assert(parts?[0]?["inlineData"]?["mimeType"]?.GetValue<string>() == "image/jpeg" &&
+               parts?[0]?["inlineData"]?["data"]?.GetValue<string>() == "AQID" &&
+               parts?[1]?["text"]?.GetValue<string>() == "Extract text",
+            "BuildGenerateContentBodyWithImage inlineData + text parts");
+
+        var previousLang = LocalizationService.CurrentLanguage;
+        try
+        {
+            LocalizationService.CurrentLanguage = "en";
+            Assert(HealthCheckService.BuildSummary(true, true, true, true, true) == LocalizationService.Get("HealthAllOk"),
+                "HealthCheck summary all OK");
+            var warn = HealthCheckService.BuildSummary(false, false, false, false, true);
+            Assert(warn.Contains("API key missing", StringComparison.Ordinal) && warn.Contains("no microphone", StringComparison.Ordinal),
+                "HealthCheck summary lists issues");
+            Assert(!new HealthCheckResult(true, false, true, true, true, "x").AllOk, "HealthCheckResult.AllOk false on invalid key");
+        }
+        finally
+        {
+            LocalizationService.CurrentLanguage = previousLang;
+        }
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "glw-clean-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Assert(HistoryService.CleanupOldFiles(tempDir, 30) == 0, "CleanupOldFiles no-op when dir missing");
+            Directory.CreateDirectory(tempDir);
+            var oldMd = Path.Combine(tempDir, "old.md");
+            var oldWav = Path.Combine(tempDir, "old.wav");
+            var fresh = Path.Combine(tempDir, "fresh.md");
+            File.WriteAllText(oldMd, "a");
+            File.WriteAllText(oldWav, "b");
+            File.WriteAllText(fresh, "c");
+            File.SetLastWriteTime(oldMd, DateTime.Now.AddDays(-40));
+            File.SetLastWriteTime(oldWav, DateTime.Now.AddDays(-40));
+
+            Assert(HistoryService.CleanupOldFiles(tempDir, 0) == 0 && File.Exists(oldMd), "CleanupOldFiles no-op when retentionDays <= 0");
+            Assert(HistoryService.CleanupOldFiles(tempDir, 30, "*.md") == 1 && !File.Exists(oldMd) && File.Exists(oldWav) && File.Exists(fresh),
+                "CleanupOldFiles honors pattern and age");
+            Assert(HistoryService.CleanupOldFiles(tempDir, 30) == 1 && !File.Exists(oldWav) && File.Exists(fresh),
+                "CleanupOldFiles default pattern deletes remaining old files");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        // Registry read must never throw regardless of machine state.
+        _ = WindowEffectsService.IsWindowsLightTheme();
+        Assert(true, "IsWindowsLightTheme does not throw");
+    }
+
+    private static void TestPass2Features()
+    {
+        var defaults = new AppSettings();
+        Assert(HotkeyService.TryParseHotkey(defaults.OcrHotkey, out var ocrMod, out var ocrVk) && ocrMod == (0x0001 | 0x0004) && ocrVk == 0x43,
+            "OCR default hotkey Alt+Shift+C parses");
+        Assert(HotkeyService.TryParseHotkey(defaults.TranslateHotkey, out var trMod, out var trVk) && trMod == 0x0001 && trVk == 0x54,
+            "Translate default hotkey Alt+T parses");
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "glw-p2-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SettingsStore(tempDir);
+            store.Save(new AppSettings
+            {
+                AutoTheme = true, SilentMode = true, AutoDimWhenIdle = true, RetentionDays = 7,
+                CustomVocabulary = "Kubernetes, Nguyễn", OcrHotkey = "Ctrl+Shift+O", TranslateHotkey = "Ctrl+Alt+T"
+            });
+            var loaded = store.Load();
+            Assert(loaded.AutoTheme && loaded.SilentMode && loaded.AutoDimWhenIdle && loaded.RetentionDays == 7 &&
+                   loaded.CustomVocabulary == "Kubernetes, Nguyễn" && loaded.OcrHotkey == "Ctrl+Shift+O" &&
+                   loaded.TranslateHotkey == "Ctrl+Alt+T",
+                "SettingsStore persists AutoTheme/SilentMode/AutoDim/RetentionDays/vocabulary/OCR+Translate hotkeys");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        using (var audio = new AudioService())
+        {
+            Assert(!audio.SuppressPlayback, "AudioService.SuppressPlayback defaults to false");
+            audio.SuppressPlayback = true;
+            Assert(audio.SuppressPlayback, "AudioService.SuppressPlayback can be turned on");
+
+            // Playback buffer only exists once an output device is open; skip on machines without one.
+            var playbackStarted = false;
+            try
+            {
+                audio.StartPlaybackOnly(-1);
+                playbackStarted = true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SKIP] SuppressPlayback buffer check (no output device: {ex.GetType().Name})");
+            }
+
+            if (playbackStarted)
+            {
+                audio.EnqueuePlaybackAudio(AudioService.GenerateTestTonePcm24k(440, 100));
+                Assert(!audio.HasBufferedPlaybackAudio, "AudioService.SuppressPlayback drops AI audio before the speaker");
+            }
+
+            audio.SuppressPlayback = false;
+            Assert(!audio.SuppressPlayback, "AudioService.SuppressPlayback can be turned off");
+        }
+
+        Assert(GeminiLiveWidget.Views.SettingsWindow.ParseRetentionDays("14", 30) == 14 &&
+               GeminiLiveWidget.Views.SettingsWindow.ParseRetentionDays("0", 30) == 0 &&
+               GeminiLiveWidget.Views.SettingsWindow.ParseRetentionDays("abc", 30) == 30 &&
+               GeminiLiveWidget.Views.SettingsWindow.ParseRetentionDays("-5", 30) == 30 &&
+               GeminiLiveWidget.Views.SettingsWindow.ParseRetentionDays("99999", 30) == GeminiLiveWidget.Views.SettingsWindow.MaxRetentionDays,
+            "ParseRetentionDays validates and clamps");
+
+        var toggles = new AppSettings();
+        foreach (var (setting, labelKey) in TrayService.QuickToggleDefinitions)
+        {
+            Assert(TrayService.TrySetQuickToggle(toggles, setting, true) &&
+                   TrayService.TryGetQuickToggle(toggles, setting, out var isOn) && isOn &&
+                   LocalizationService.EnglishTable.ContainsKey(labelKey) && LocalizationService.VietnameseTable.ContainsKey(labelKey),
+                $"Tray Quick Toggle {setting} round-trips");
+        }
+        Assert(toggles.DictationMode && toggles.SilentMode && toggles.EnableSilenceGate && toggles.AutoTheme &&
+               !TrayService.TrySetQuickToggle(toggles, "Bogus", true),
+            "Tray Quick Toggles cover DictationMode/SilentMode/EnableSilenceGate/AutoTheme only");
+
+        var meeting = new AppSettings();
+        Assert(GeminiLiveWidget.Views.FloatingWidgetWindow.ApplyMacroToSettings(meeting, TrayService.MacroMeeting) &&
+               meeting.CaptureSystemAudio && meeting.EnableSilenceGate && meeting.TranscriptSideBySide,
+            "Meeting macro enables system audio, silence gate, 2-col transcript");
+        var coding = new AppSettings();
+        Assert(GeminiLiveWidget.Views.FloatingWidgetWindow.ApplyMacroToSettings(coding, TrayService.MacroCoding) &&
+               coding.EnableContextPersona && coding.CaptureActiveWindowOnly &&
+               coding.SystemInstruction != new AppSettings().SystemInstruction,
+            "Coding macro enables context persona, active-window capture, Dev prompt");
+        Assert(!GeminiLiveWidget.Views.FloatingWidgetWindow.ApplyMacroToSettings(new AppSettings(), "party"),
+            "Unknown macro rejected");
+
+        Assert(GeminiLiveWidget.Views.FloatingWidgetWindow.FormatCountdown("🍅", TimeSpan.FromSeconds(1499.2)) == "🍅 25:00" &&
+               GeminiLiveWidget.Views.FloatingWidgetWindow.FormatCountdown("⏰", TimeSpan.FromSeconds(65)) == "⏰ 01:05" &&
+               GeminiLiveWidget.Views.FloatingWidgetWindow.FormatCountdown("⏰", TimeSpan.FromMinutes(90)) == "⏰ 1:30:00",
+            "FormatCountdown mm:ss / h:mm:ss");
+
+        Assert(GeminiLiveWidget.Views.TranscriptWindow.FormatBookmark(new DateTime(2026, 11, 25, 9, 5, 7)) == "⭐ [09:05:07] — Bookmark",
+            "Transcript bookmark format");
+
+        var convertPrompt = GeminiLiveWidget.Views.QuickActionWindow.BuildPrompt("Convert", "100 USD");
+        Assert(convertPrompt.EndsWith("\n\n100 USD", StringComparison.Ordinal) &&
+               convertPrompt.Contains("convert", StringComparison.OrdinalIgnoreCase) &&
+               convertPrompt.Contains("math", StringComparison.OrdinalIgnoreCase),
+            "Quick Action Convert prompt");
     }
 
     private static string RunTool(string name, string argsJson)

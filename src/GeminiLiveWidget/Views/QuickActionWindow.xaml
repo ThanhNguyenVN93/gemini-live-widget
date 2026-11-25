@@ -57,6 +57,7 @@
                 <Button x:Name="ExplainButton" Style="{StaticResource QaButton}" Click="OnActionClick" Tag="Explain" Content="Explain"/>
                 <Button x:Name="FindBugsButton" Style="{StaticResource QaButton}" Click="OnActionClick" Tag="FindBugs" Content="Find bugs"/>
                 <Button x:Name="SummarizeButton" Style="{StaticResource QaButton}" Click="OnActionClick" Tag="Summarize" Content="Summarize"/>
+                <Button x:Name="QaConvertButton" Style="{StaticResource QaButton}" Click="OnActionClick" Tag="Convert" Content="Convert / Math"/>
             </WrapPanel>
 
             <TextBox x:Name="ResultBox"

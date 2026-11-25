@@ -151,7 +151,7 @@
         <Border Grid.Row="3"
                 Background="#111827"
                 Padding="10,5,20,5">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+            <WrapPanel Orientation="Horizontal" HorizontalAlignment="Left">
                 <Button x:Name="ClearButton"
                         Padding="10,3"
                         Background="#1FFFFFFF"
@@ -221,7 +221,17 @@
                         FontSize="11"
                         Click="OnSideBySideClick"
                         Content="🌐 2-Col"/>
-            </StackPanel>
+                <Button x:Name="BookmarkButton"
+                        Margin="6,0,0,0"
+                        Padding="10,3"
+                        Background="#1FFFFFFF"
+                        Foreground="#E2E8F0"
+                        BorderThickness="0"
+                        Cursor="Hand"
+                        FontSize="11"
+                        Click="OnBookmarkClick"
+                        Content="⭐ Bookmark"/>
+            </WrapPanel>
         </Border>
     </Grid>
 </Window>

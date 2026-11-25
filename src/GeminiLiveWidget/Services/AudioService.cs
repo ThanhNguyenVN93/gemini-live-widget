@@ -41,6 +41,16 @@ public sealed class AudioService : IDisposable
     public string? CurrentRecordingPath => _recordingPath;
     public double PlaybackSpeed { get; set; } = 1.0;
 
+    private volatile bool _suppressPlayback;
+
+    /// <summary>When true (Silent/Whisper mode), incoming AI audio is not sent to the speaker.
+    /// Recording and level metering still receive the audio.</summary>
+    public bool SuppressPlayback
+    {
+        get => _suppressPlayback;
+        set => _suppressPlayback = value;
+    }
+
     public bool IsMuted
     {
         get => _isMuted;
@@ -176,7 +186,11 @@ public sealed class AudioService : IDisposable
             ? ResamplePcm16(pcm24kBytes, PlaybackSpeed)
             : pcm24kBytes;
 
-        _playBuffer.AddSamples(toPlay, 0, toPlay.Length);
+        if (!_suppressPlayback)
+        {
+            _playBuffer.AddSamples(toPlay, 0, toPlay.Length);
+        }
+
         WriteSpeakerToRecording(toPlay);
         SpeakerLevelChanged?.Invoke(ComputeRmsLevel(toPlay, toPlay.Length));
     }
@@ -232,13 +246,16 @@ public sealed class AudioService : IDisposable
         return output;
     }
 
+    /// <summary>Folder where session WAV recordings are written by default.</summary>
+    public static string DefaultRecordingsDirectory => System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "GeminiLiveWidget",
+        "recordings");
+
     public string StartRecording(string? outputDirectory = null)
     {
         StopRecording();
-        var dir = outputDirectory ?? System.IO.Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "GeminiLiveWidget",
-            "recordings");
+        var dir = outputDirectory ?? DefaultRecordingsDirectory;
         System.IO.Directory.CreateDirectory(dir);
         var path = System.IO.Path.Combine(dir, $"session_{DateTime.Now:yyyy-MM-dd_HHmmss}.wav");
         lock (_recordLock)

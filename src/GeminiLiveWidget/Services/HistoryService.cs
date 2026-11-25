@@ -71,6 +71,46 @@ public sealed class HistoryService
         }
     }
 
+    /// <summary>
+    /// Deletes files in <paramref name="directory"/> (top level only) whose last write time is older than
+    /// <paramref name="retentionDays"/> days. Returns the number of files deleted. No-op when
+    /// <paramref name="retentionDays"/> &lt;= 0 or the directory does not exist. Per-file failures are skipped.
+    /// </summary>
+    public static int CleanupOldFiles(string directory, int retentionDays, string searchPattern = "*.*")
+    {
+        if (retentionDays <= 0 || string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+        {
+            return 0;
+        }
+
+        var cutoff = DateTime.Now.AddDays(-retentionDays);
+        var deleted = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(directory, searchPattern, SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    if (File.GetLastWriteTime(file) < cutoff)
+                    {
+                        File.Delete(file);
+                        deleted++;
+                    }
+                }
+                catch
+                {
+                    // Locked / in-use / permission denied: skip this file.
+                }
+            }
+        }
+        catch
+        {
+            // Enumeration failed (e.g. directory removed mid-scan): return what we managed.
+        }
+
+        return deleted;
+    }
+
     public static string? AppendToObsidianDailyNote(string vaultPath, string transcriptContent, DateTime? date = null)
     {
         if (string.IsNullOrWhiteSpace(vaultPath) || string.IsNullOrWhiteSpace(transcriptContent))

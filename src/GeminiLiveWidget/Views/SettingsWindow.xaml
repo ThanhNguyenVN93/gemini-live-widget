@@ -74,7 +74,22 @@
                           Margin="0,0,0,12"
                           SelectionChanged="OnPresetSelectionChanged"/>
 
-                <TextBlock x:Name="LblSystemPrompt" Text="System Instruction" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <Grid Margin="0,0,0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="LblSystemPrompt" Grid.Column="0" Text="System Instruction" FontWeight="SemiBold" VerticalAlignment="Bottom"/>
+                    <Button x:Name="ResetPromptButton"
+                            Grid.Column="1"
+                            Padding="8,1"
+                            Background="#334155"
+                            Foreground="#F8FAFC"
+                            BorderThickness="0"
+                            FontSize="11"
+                            Click="OnResetPromptClick"
+                            Content="↺"/>
+                </Grid>
                 <TextBox x:Name="SystemPromptBox"
                          InputMethod.IsInputMethodEnabled="True"
                          AcceptsReturn="True"
@@ -238,6 +253,7 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <CheckBox x:Name="SnapToEdgeBox" Grid.Row="0" Grid.Column="0" Content="Snap to edge"/>
                     <CheckBox x:Name="WakeWordBox" Grid.Row="0" Grid.Column="1" Content="Local Wake Word"/>
@@ -246,6 +262,9 @@
                     <CheckBox x:Name="ContextPersonaBox" Grid.Row="2" Grid.Column="0" Content="Context-aware app"/>
                     <CheckBox x:Name="ExcludeCaptureBox" Grid.Row="2" Grid.Column="1" Content="Exclude from capture"/>
                     <CheckBox x:Name="AcrylicBlurBox" Grid.Row="3" Grid.Column="0" Content="Win11 Acrylic blur"/>
+                    <CheckBox x:Name="AutoThemeBox" Grid.Row="3" Grid.Column="1" Content="Auto theme"/>
+                    <CheckBox x:Name="SilentModeBox" Grid.Row="4" Grid.Column="0" Content="Silent mode"/>
+                    <CheckBox x:Name="AutoDimBox" Grid.Row="4" Grid.Column="1" Content="Auto-dim when idle"/>
                 </Grid>
 
                 <TextBlock x:Name="LblSilenceThreshold" Text="Silence Gate Threshold" FontWeight="SemiBold" Margin="0,0,0,4"/>
@@ -314,6 +333,41 @@
                     </StackPanel>
                 </Grid>
 
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="10"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock x:Name="LblOcrHotkey" Text="Screenshot OCR" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="OcrHotkeyBox" IsReadOnly="True" PreviewKeyDown="OnHotkeyPreviewKeyDown" Padding="6,5" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock x:Name="LblTranslateHotkey" Text="Clipboard Translate" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="TranslateHotkeyBox" IsReadOnly="True" PreviewKeyDown="OnHotkeyPreviewKeyDown" Padding="6,5" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155"/>
+                    </StackPanel>
+                </Grid>
+
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="LblRetentionDays" Grid.Column="0" Text="Auto-clean older than (days)" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    <TextBox x:Name="RetentionDaysBox"
+                             Grid.Column="1"
+                             Width="70"
+                             Margin="8,0,0,0"
+                             Padding="6,5"
+                             MaxLength="4"
+                             HorizontalContentAlignment="Right"
+                             Background="#1E293B"
+                             Foreground="#F8FAFC"
+                             BorderBrush="#334155"
+                             PreviewTextInput="OnRetentionDaysPreviewTextInput"/>
+                </Grid>
+
                 <TextBlock x:Name="LblKnowledgeFolder" Text="Knowledge Base Folder" FontWeight="SemiBold" Margin="0,0,0,4"/>
                 <Grid Margin="0,0,0,8">
                     <Grid.ColumnDefinitions>
@@ -339,6 +393,18 @@
 
                 <TextBlock x:Name="LblPinnedContext" Text="Pinned Context" FontWeight="SemiBold" Margin="0,0,0,4"/>
                 <TextBox x:Name="PinnedContextBox" AcceptsReturn="True" TextWrapping="Wrap" Height="48" Padding="6,5" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" Margin="0,0,0,12"/>
+
+                <TextBlock x:Name="LblVocabulary" Text="Custom Vocabulary" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <TextBox x:Name="VocabularyBox"
+                         InputMethod.IsInputMethodEnabled="True"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         Height="48"
+                         Padding="6,5"
+                         Background="#1E293B"
+                         Foreground="#F8FAFC"
+                         BorderBrush="#334155"
+                         Margin="0,0,0,12"/>
 
                 <TextBlock x:Name="LblUsageStats" Text="Usage today" FontWeight="SemiBold" Margin="0,0,0,4"/>
                 <Grid Margin="0,0,0,12">

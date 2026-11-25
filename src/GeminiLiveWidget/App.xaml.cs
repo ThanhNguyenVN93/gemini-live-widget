@@ -70,11 +70,64 @@ public partial class App : System.Windows.Application
             _settingsStore.Save(_settings);
         });
         _trayService.ExitRequested += () => Dispatcher.Invoke(ExitApplication);
+        _trayService.SyncQuickToggles(_settings);
+        _trayService.QuickToggleChanged += (setting, enabled) => Dispatcher.Invoke(() =>
+        {
+            if (!TrayService.TrySetQuickToggle(_settings, setting, enabled))
+            {
+                return;
+            }
+
+            _settingsStore.Save(_settings);
+            _widgetWindow.ApplySettings(_settings);
+        });
+        _trayService.MacroSelected += macro => Dispatcher.Invoke(() =>
+        {
+            _widgetWindow.ApplyMacro(macro);
+            _trayService.SyncQuickToggles(_settings);
+        });
 
         _hotkeyService.Attach(_widgetWindow);
         RegisterConfiguredHotkeys();
 
         _widgetWindow.Show();
+
+        RunStartupMaintenance();
+    }
+
+    /// <summary>
+    /// Background startup tasks: auto-clean old history/recordings (per RetentionDays) and run the
+    /// health check, surfacing a toast only when something needs attention.
+    /// </summary>
+    private void RunStartupMaintenance()
+    {
+        var apiKey = SettingsStore.DecryptApiKey(_settings.EncryptedApiKey);
+        var retentionDays = _settings.RetentionDays;
+        var historyDir = new HistoryService().HistoryDirectory;
+        var recordingsDir = AudioService.DefaultRecordingsDirectory;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var deleted = HistoryService.CleanupOldFiles(historyDir, retentionDays, "*.md") +
+                              HistoryService.CleanupOldFiles(recordingsDir, retentionDays, "*.wav");
+                if (deleted > 0)
+                {
+                    DiagnosticsService.Log("Cleanup", $"Removed {deleted} file(s) older than {retentionDays} days");
+                }
+
+                var result = await HealthCheckService.RunAsync(apiKey).ConfigureAwait(false);
+                if (!result.AllOk)
+                {
+                    ToastService.Show(LocalizationService.Get("HealthCheckTitle"), result.Summary, 6000);
+                }
+            }
+            catch (Exception ex)
+            {
+                DiagnosticsService.Log("Health", $"Startup check failed: {ex.GetType().Name}");
+            }
+        });
     }
 
     private void RegisterConfiguredHotkeys()
@@ -98,7 +151,11 @@ public partial class App : System.Windows.Application
             _settings.QuickActionHotkey,
             () => Dispatcher.Invoke(() => _widgetWindow.OpenQuickActionAtCursorAsync()),
             _settings.QuickNoteHotkey,
-            () => Dispatcher.Invoke(() => _widgetWindow.StartQuickNoteAsync()));
+            () => Dispatcher.Invoke(() => _widgetWindow.StartQuickNoteAsync()),
+            _settings.OcrHotkey,
+            () => Dispatcher.Invoke(() => _widgetWindow.CaptureAndOcrRegionAsync()),
+            _settings.TranslateHotkey,
+            () => Dispatcher.Invoke(() => _widgetWindow.TranslateClipboardAsync()));
     }
 
     private void OpenSettings()
@@ -117,6 +174,7 @@ public partial class App : System.Windows.Application
             TrayService.ApplyStartWithWindows(_settings.StartWithWindows);
             _trayService?.SetStartupChecked(_settings.StartWithWindows);
             _trayService?.RefreshLocalization();
+            _trayService?.SyncQuickToggles(_settings);
             _widgetWindow?.ApplySettings(_settings);
             RegisterConfiguredHotkeys();
         };

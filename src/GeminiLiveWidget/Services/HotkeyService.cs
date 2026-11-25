@@ -49,7 +49,11 @@ public sealed class HotkeyService : IDisposable
         string? quickActionHotkey = null,
         Action? onQuickAction = null,
         string? quickNoteHotkey = null,
-        Action? onQuickNote = null)
+        Action? onQuickNote = null,
+        string? ocrHotkey = null,
+        Action? onOcr = null,
+        string? translateHotkey = null,
+        Action? onTranslate = null)
     {
         UnregisterAll();
         RegisterSingle(toggleHotkey, onToggle);
@@ -59,6 +63,8 @@ public sealed class HotkeyService : IDisposable
         RegisterSingle(rewriteHotkey, onRewrite);
         RegisterSingle(quickActionHotkey, onQuickAction);
         RegisterSingle(quickNoteHotkey, onQuickNote);
+        RegisterSingle(ocrHotkey, onOcr);
+        RegisterSingle(translateHotkey, onTranslate);
     }
 
     private void RegisterSingle(string? hotkeyText, Action? callback)

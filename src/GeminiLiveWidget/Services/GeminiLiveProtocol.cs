@@ -43,6 +43,29 @@ public static class GeminiLiveProtocol
         return body.ToJsonString();
     }
 
+    /// <summary>Builds a single-turn generateContent request body with an inline image part followed by a text part.</summary>
+    public static string BuildGenerateContentBodyWithImage(byte[] imageBytes, string prompt, string mimeType = "image/jpeg")
+    {
+        var body = new JsonObject
+        {
+            ["contents"] = new JsonArray(
+                new JsonObject
+                {
+                    ["parts"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["inlineData"] = new JsonObject
+                            {
+                                ["mimeType"] = mimeType,
+                                ["data"] = Convert.ToBase64String(imageBytes)
+                            }
+                        },
+                        new JsonObject { ["text"] = prompt })
+                })
+        };
+        return body.ToJsonString();
+    }
+
     public static string? ParseGenerateContentText(string json)
     {
         try

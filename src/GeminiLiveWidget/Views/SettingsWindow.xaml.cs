@@ -11,6 +11,7 @@ namespace GeminiLiveWidget.Views;
 public partial class SettingsWindow : Window
 {
     private const string DefaultModel = "models/gemini-2.5-flash-native-audio-preview-12-2025";
+    public const int MaxRetentionDays = 3650;
     private static readonly TimeSpan PreviewTimeout = TimeSpan.FromSeconds(8);
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
 
@@ -194,6 +195,14 @@ public partial class SettingsWindow : Window
         LblRewriteHotkey.Text = LocalizationService.Get("LblRewriteHotkey");
         LblQuickActionHotkey.Text = LocalizationService.Get("LblQuickActionHotkey");
         LblQuickNoteHotkey.Text = LocalizationService.Get("LblQuickNoteHotkey");
+        SetWrappedLabel(AutoThemeBox, "LblAutoTheme");
+        SetWrappedLabel(SilentModeBox, "LblSilentMode");
+        SetWrappedLabel(AutoDimBox, "LblAutoDim");
+        LblVocabulary.Text = LocalizationService.Get("LblVocabulary");
+        LblRetentionDays.Text = LocalizationService.Get("LblRetentionDays");
+        LblOcrHotkey.Text = LocalizationService.Get("LblOcrHotkey");
+        LblTranslateHotkey.Text = LocalizationService.Get("LblTranslateHotkey");
+        ResetPromptButton.ToolTip = LocalizationService.Get("BtnResetPrompt");
         TestMicButton.Content = "🎙 " + LocalizationService.Get("BtnTestMic");
         TestSpeakerButton.Content = "🔊 " + LocalizationService.Get("BtnTestSpeaker");
         BrowseKnowledgeButton.Content = LocalizationService.Get("BtnBrowse");
@@ -300,6 +309,13 @@ public partial class SettingsWindow : Window
         RewriteHotkeyBox.Text = _settings.RewriteHotkey;
         QuickActionHotkeyBox.Text = _settings.QuickActionHotkey;
         QuickNoteHotkeyBox.Text = _settings.QuickNoteHotkey;
+        AutoThemeBox.IsChecked = _settings.AutoTheme;
+        SilentModeBox.IsChecked = _settings.SilentMode;
+        AutoDimBox.IsChecked = _settings.AutoDimWhenIdle;
+        VocabularyBox.Text = _settings.CustomVocabulary;
+        RetentionDaysBox.Text = Math.Clamp(_settings.RetentionDays, 0, MaxRetentionDays).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        OcrHotkeyBox.Text = _settings.OcrHotkey;
+        TranslateHotkeyBox.Text = _settings.TranslateHotkey;
         SelectByTag(PlaybackSpeedBox, _settings.PlaybackSpeed.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
         SelectByTag(ThemeBox, _settings.Theme);
 
@@ -371,6 +387,13 @@ public partial class SettingsWindow : Window
         _settings.RewriteHotkey = RewriteHotkeyBox.Text.Trim();
         _settings.QuickActionHotkey = QuickActionHotkeyBox.Text.Trim();
         _settings.QuickNoteHotkey = QuickNoteHotkeyBox.Text.Trim();
+        _settings.AutoTheme = AutoThemeBox.IsChecked == true;
+        _settings.SilentMode = SilentModeBox.IsChecked == true;
+        _settings.AutoDimWhenIdle = AutoDimBox.IsChecked == true;
+        _settings.CustomVocabulary = VocabularyBox.Text.Trim();
+        _settings.RetentionDays = ParseRetentionDays(RetentionDaysBox.Text, _settings.RetentionDays);
+        _settings.OcrHotkey = OcrHotkeyBox.Text.Trim();
+        _settings.TranslateHotkey = TranslateHotkeyBox.Text.Trim();
         if (PlaybackSpeedBox.SelectedItem is ComboBoxItem speedItem && speedItem.Tag is string speedStr &&
             double.TryParse(speedStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var speed))
         {
@@ -402,6 +425,25 @@ public partial class SettingsWindow : Window
     }
 
     private void OnCancelClick(object sender, RoutedEventArgs e) => Close();
+
+    /// <summary>Parses the retention-days box; 0 disables auto-clean. Invalid input keeps <paramref name="fallback"/>.</summary>
+    public static int ParseRetentionDays(string? text, int fallback) =>
+        int.TryParse(text?.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var days)
+            ? Math.Clamp(days, 0, MaxRetentionDays)
+            : fallback;
+
+    private void OnRetentionDaysPreviewTextInput(object sender, System.Windows.Input.TextCompositionEventArgs e)
+    {
+        e.Handled = !e.Text.All(char.IsAsciiDigit);
+    }
+
+    /// <summary>Restores the built-in default Vietnamese system instruction.</summary>
+    private void OnResetPromptClick(object sender, RoutedEventArgs e)
+    {
+        SystemPromptBox.Text = new AppSettings().SystemInstruction;
+        PresetBox.SelectedItem = PresetBox.Items.OfType<ComboBoxItem>()
+            .FirstOrDefault(i => i.Tag is string p && string.Equals(p, SystemPromptBox.Text, StringComparison.Ordinal));
+    }
 
     private async void OnFetchModelsClick(object sender, RoutedEventArgs e)
     {

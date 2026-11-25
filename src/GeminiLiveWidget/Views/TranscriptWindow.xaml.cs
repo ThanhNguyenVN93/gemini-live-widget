@@ -16,9 +16,12 @@ namespace GeminiLiveWidget.Views;
 /// </summary>
 public partial class TranscriptWindow : Window
 {
-    private sealed class Paragraph(bool isUser)
+    private sealed class Paragraph(bool isUser, bool isBookmark = false)
     {
         public bool IsUser { get; } = isUser;
+
+        /// <summary>Bookmarks are speaker-less markers rendered verbatim (and shown in both columns).</summary>
+        public bool IsBookmark { get; } = isBookmark;
         public StringBuilder Text { get; } = new();
     }
 
@@ -112,6 +115,7 @@ public partial class TranscriptWindow : Window
         ObsidianButton.Content = "📓 " + LocalizationService.Get("BtnObsidian");
         SummaryButton.Content = "📝 " + LocalizationService.Get("BtnMeetingSummary");
         SideBySideButton.Content = "🌐 " + LocalizationService.Get("BtnSideBySide");
+        BookmarkButton.Content = "⭐ " + LocalizationService.Get("BtnBookmark");
         SendChatButton.Content = LocalizationService.Get("BtnSendText");
         ChatPlaceholder.Text = LocalizationService.Get("PlaceholderChat");
         CloseButton.ToolTip = LocalizationService.Get("TipHide");
@@ -173,8 +177,35 @@ public partial class TranscriptWindow : Window
         LogScroll.ScrollToEnd();
     }
 
+    /// <summary>Text of a bookmark marker created at <paramref name="time"/>.</summary>
+    public static string FormatBookmark(DateTime time) => $"⭐ [{time:HH:mm:ss}] — Bookmark";
+
+    /// <summary>
+    /// Inserts a timestamped bookmark paragraph (<c>⭐ [HH:mm:ss] — Bookmark</c>) and closes the
+    /// current paragraph so the next delta starts fresh.
+    /// </summary>
+    public void AddBookmark()
+    {
+        var paragraph = new Paragraph(isUser: false, isBookmark: true);
+        paragraph.Text.Append(FormatBookmark(DateTime.Now));
+        _paragraphs.Add(paragraph);
+        _paragraphOpen = false;
+
+        var prefix = _paragraphs.Count > 1 ? Environment.NewLine + Environment.NewLine : string.Empty;
+        LogTextBox.AppendText(prefix + FormatParagraph(paragraph));
+
+        UpdateEmptyState();
+        RefreshColumns();
+        LogScroll.ScrollToEnd();
+    }
+
     private static string FormatParagraph(Paragraph paragraph)
     {
+        if (paragraph.IsBookmark)
+        {
+            return paragraph.Text.ToString();
+        }
+
         var speaker = LocalizationService.Get(paragraph.IsUser ? "SpeakerYou" : "SpeakerGemini");
         return $"{speaker}: {paragraph.Text}";
     }
@@ -194,8 +225,8 @@ public partial class TranscriptWindow : Window
             return;
         }
 
-        UserColBox.Text = string.Join("\n\n", _paragraphs.Where(p => p.IsUser).Select(p => p.Text.ToString()));
-        GeminiColBox.Text = string.Join("\n\n", _paragraphs.Where(p => !p.IsUser).Select(p => p.Text.ToString()));
+        UserColBox.Text = string.Join("\n\n", _paragraphs.Where(p => p.IsUser || p.IsBookmark).Select(p => p.Text.ToString()));
+        GeminiColBox.Text = string.Join("\n\n", _paragraphs.Where(p => !p.IsUser || p.IsBookmark).Select(p => p.Text.ToString()));
         UserColBox.ScrollToEnd();
         GeminiColBox.ScrollToEnd();
     }
@@ -251,6 +282,7 @@ public partial class TranscriptWindow : Window
     private void OnRecordClick(object sender, RoutedEventArgs e) => RecordToggled?.Invoke();
     private void OnObsidianClick(object sender, RoutedEventArgs e) => ObsidianExportRequested?.Invoke();
     private void OnSummaryClick(object sender, RoutedEventArgs e) => SummaryRequested?.Invoke();
+    private void OnBookmarkClick(object sender, RoutedEventArgs e) => AddBookmark();
 
     public void SetRecordingState(bool isRecording)
     {

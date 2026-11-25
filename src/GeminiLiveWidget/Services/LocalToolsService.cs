@@ -20,6 +20,9 @@ public static class LocalToolsService
 
     public static event Action<string>? ReminderFired;
 
+    /// <summary>Raised when a reminder is scheduled: (delay until it fires, message).</summary>
+    public static event Action<TimeSpan, string>? ReminderScheduled;
+
     private const int MaxClipboardChars = 100_000;
     private const int MaxUrlLength = 2048;
 
@@ -301,6 +304,7 @@ public static class LocalToolsService
             ReminderFired?.Invoke(message);
         };
         timer.Start();
+        ReminderScheduled?.Invoke(TimeSpan.FromMinutes(minutes), message);
 
         return new { ok = true, minutes, message };
     }

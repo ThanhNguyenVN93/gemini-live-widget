@@ -45,10 +45,27 @@ public partial class FloatingWidgetWindow : Window
     // Suppresses transcript bounds persistence while the window is positioned programmatically.
     private bool _positioningTranscript;
 
+    // Auto-dim: last time (Environment.TickCount64) the mouse was over the pill or a session was active.
+    private long _lastMouseMoveOrActiveTick = Environment.TickCount64;
+    private bool _isDimmed;
+
+    // Countdown badge (Pomodoro 🍅 / reminder ⏰) shown on the pill status text.
+    private DateTime? _countdownEndUtc;
+    private string _countdownIcon = "🍅";
+
     private const int MaxReconnectAttempts = 3;
     private const int QuickNoteMaxSeconds = 60;
     private const int OnboardingToastMs = 15000;
     private const int PomodoroToastMs = 10000;
+    private const int ResultToastMs = 10000;
+    private const int MaxToastChars = 600;
+    private const int OcrMaxWidth = 2560;
+    private const long OcrQuality = 90L;
+    private const double DimmedOpacity = 0.35;
+    private const long AutoDimDelayMs = 5000;
+    private const string OcrPrompt = "Extract all visible text and tables accurately. Output ONLY the extracted text.";
+    private const string TranslatePrompt =
+        "Translate the following text to natural Vietnamese (or to English if it is already Vietnamese). Output ONLY the translation:";
     private const string QuickNoteInstruction =
         "You are a silent note-taking assistant. The user is dictating a short note. Do not answer it; reply only with the single word OK.";
     private const double PillWidth = 420;
@@ -162,8 +179,14 @@ public partial class FloatingWidgetWindow : Window
             _wakeWordService.Start(_settings.InputDeviceIndex);
         }
 
+        LocalToolsService.ReminderScheduled += OnReminderScheduled;
         LocalToolsService.ReminderFired += msg => Dispatcher.BeginInvoke(() =>
         {
+            if (_countdownIcon == "⏰" && _countdownEndUtc is { } end && end <= DateTime.UtcNow.AddSeconds(1))
+            {
+                _countdownEndUtc = null;
+            }
+
             SoundCueService.PlayCue(CueType.Connected, _settings.EnableSoundCues);
             StatusText.Text = LocalizationService.Get("ReminderFired", msg);
             ToastService.Show("⏰ " + LocalizationService.Get("AppTitle"), LocalizationService.Get("ReminderFired", msg), PomodoroToastMs);
@@ -183,6 +206,7 @@ public partial class FloatingWidgetWindow : Window
 
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
         Loaded += (_, _) => ApplyWindowEffects();
         _transcriptWindow.Loaded += (_, _) => ApplyWindowEffects();
@@ -410,6 +434,9 @@ public partial class FloatingWidgetWindow : Window
             {
                 _usageTracker.AddActiveSeconds(1);
             }
+
+            UpdateAutoDim();
+            UpdateCountdownBadge();
         };
         _activeTimer.Start();
 
@@ -606,6 +633,10 @@ public partial class FloatingWidgetWindow : Window
         {
             sb.Append($"\n[Pinned Context]\n{_settings.PinnedContext.Trim()}");
         }
+        if (!string.IsNullOrWhiteSpace(_settings.CustomVocabulary))
+        {
+            sb.Append($"\n[Vocabulary / Terms: {_settings.CustomVocabulary.Trim()}]");
+        }
         if (!string.IsNullOrWhiteSpace(_settings.KnowledgeBaseFolder))
         {
             var kb = KnowledgeBaseService.BuildContextSnippet(_settings.KnowledgeBaseFolder);
@@ -736,10 +767,33 @@ public partial class FloatingWidgetWindow : Window
         StatusText.Text = LocalizationService.Get("BtnWebcam");
     }
 
+    /// <summary>Theme actually applied: follows Windows light/dark when Auto-Theme is on.</summary>
+    private string ResolveTheme() =>
+        _settings.AutoTheme
+            ? (WindowEffectsService.IsWindowsLightTheme() ? "MinimalLight" : "DarkGlass")
+            : _settings.Theme;
+
+    private void OnUserPreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        // Light/dark switches arrive as General (and sometimes Color/VisualStyle) preference changes.
+        if (e.Category is Microsoft.Win32.UserPreferenceCategory.General
+            or Microsoft.Win32.UserPreferenceCategory.Color
+            or Microsoft.Win32.UserPreferenceCategory.VisualStyle)
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_settings.AutoTheme)
+                {
+                    ApplyTheme();
+                }
+            });
+        }
+    }
+
     private void ApplyTheme()
     {
-        Opacity = Math.Clamp(_settings.WindowOpacity, 0.5, 1.0);
-        var (bgHex, borderHex, fgHex, btnBgHex, btnFgHex) = _settings.Theme switch
+        RestoreOpacity();
+        var (bgHex, borderHex, fgHex, btnBgHex, btnFgHex) = ResolveTheme() switch
         {
             "MidnightBlue" => ("#E60F172A", "#4438BDF8", "#F1F5F9", "#1FFFFFFF", "#E2E8F0"),
             "MinimalLight" => ("#EBDFE6EE", "#44334155", "#0F172A", "#220F172A", "#0F172A"),
@@ -848,11 +902,264 @@ public partial class FloatingWidgetWindow : Window
         _pomodoroTimer = new System.Timers.Timer(minutes * 60_000) { AutoReset = false };
         _pomodoroTimer.Elapsed += (_, _) => Dispatcher.BeginInvoke(() =>
         {
+            if (_countdownIcon == "🍅")
+            {
+                ClearCountdown();
+            }
+
             SoundCueService.PlayCue(CueType.Connected, _settings.EnableSoundCues);
             ToastService.Show("🍅 " + LocalizationService.Get("AppTitle"), LocalizationService.Get("PomodoroDone"), PomodoroToastMs);
         });
         _pomodoroTimer.Start();
-        StatusText.Text = $"🍅 {minutes}m";
+        StartCountdown(TimeSpan.FromMinutes(minutes), "🍅");
+    }
+
+    private void OnReminderScheduled(TimeSpan delay, string message) => Dispatcher.BeginInvoke(() =>
+    {
+        // Keep showing whichever countdown ends first.
+        var end = DateTime.UtcNow + delay;
+        if (_countdownEndUtc is not { } current || end < current)
+        {
+            StartCountdown(delay, "⏰");
+        }
+    });
+
+    private void StartCountdown(TimeSpan duration, string icon)
+    {
+        _countdownEndUtc = DateTime.UtcNow + duration;
+        _countdownIcon = icon;
+        UpdateCountdownBadge();
+    }
+
+    private void ClearCountdown()
+    {
+        if (_countdownEndUtc is null)
+        {
+            return;
+        }
+
+        _countdownEndUtc = null;
+        if (_state is WidgetState.Idle or WidgetState.Listening or WidgetState.Speaking)
+        {
+            SetState(_state);
+        }
+    }
+
+    /// <summary>Formats the remaining time of a countdown badge (mm:ss, or h:mm:ss for an hour or more).</summary>
+    public static string FormatCountdown(string icon, TimeSpan remaining)
+    {
+        if (remaining < TimeSpan.Zero)
+        {
+            remaining = TimeSpan.Zero;
+        }
+
+        // Round up so the badge never shows 00:00 while time is still left.
+        remaining = TimeSpan.FromSeconds(Math.Ceiling(remaining.TotalSeconds));
+        return remaining.TotalHours >= 1
+            ? $"{icon} {(int)remaining.TotalHours}:{remaining:mm\\:ss}"
+            : $"{icon} {remaining:mm\\:ss}";
+    }
+
+    /// <summary>Shows the active Pomodoro / reminder countdown on the pill while idle, listening or speaking.</summary>
+    private void UpdateCountdownBadge()
+    {
+        if (_countdownEndUtc is not { } end)
+        {
+            return;
+        }
+
+        var remaining = end - DateTime.UtcNow;
+        if (remaining <= TimeSpan.Zero)
+        {
+            ClearCountdown();
+            return;
+        }
+
+        if (_state is WidgetState.Idle or WidgetState.Listening or WidgetState.Speaking)
+        {
+            StatusText.Text = FormatCountdown(_countdownIcon, remaining);
+        }
+    }
+
+    // ---------------------------------------------------------------- Auto-dim
+
+    private void RestoreOpacity()
+    {
+        _isDimmed = false;
+        _lastMouseMoveOrActiveTick = Environment.TickCount64;
+        Opacity = Math.Clamp(_settings.WindowOpacity, 0.5, 1.0);
+    }
+
+    /// <summary>Dims the pill after 5s idle without the mouse over it (when Auto-Dim is enabled).</summary>
+    private void UpdateAutoDim()
+    {
+        var idle = _settings.AutoDimWhenIdle && _state == WidgetState.Idle && !IsMouseOver;
+        if (!idle)
+        {
+            if (_isDimmed)
+            {
+                RestoreOpacity();
+            }
+            else
+            {
+                _lastMouseMoveOrActiveTick = Environment.TickCount64;
+            }
+
+            return;
+        }
+
+        if (!_isDimmed && Environment.TickCount64 - _lastMouseMoveOrActiveTick >= AutoDimDelayMs)
+        {
+            _isDimmed = true;
+            Opacity = DimmedOpacity;
+        }
+    }
+
+    // ---------------------------------------------------------------- OCR / Translate / Macros
+
+    /// <summary>Lets the user snip a region, extracts its text with Gemini and copies it to the clipboard.</summary>
+    public async Task CaptureAndOcrRegionAsync()
+    {
+        var apiKey = GetCurrentApiKey();
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            ToastService.Show(LocalizationService.Get("AppTitle"), LocalizationService.Get("NoApiKey"));
+            SettingsRequested?.Invoke();
+            return;
+        }
+
+        var snip = new RegionSnipWindow();
+        if (snip.ShowDialog() != true || snip.SelectedRegion is not { } region)
+        {
+            return;
+        }
+
+        StatusText.Text = "🔍 …";
+        try
+        {
+            // Let the desktop repaint after the overlay closes before grabbing pixels.
+            await Task.Delay(150);
+            var jpeg = await Task.Run(() => CaptureService.CaptureRegionJpeg(region, OcrMaxWidth, OcrQuality));
+            var text = await GeminiRestClient.GenerateTextWithImageAsync(apiKey, jpeg, OcrPrompt);
+            if (!TrySetClipboardText(text))
+            {
+                ToastService.Show("🔍 " + LocalizationService.Get("AppTitle"), TruncateForToast(text), ResultToastMs);
+                return;
+            }
+
+            DiagnosticsService.Log("OCR", $"Extracted {text.Length} chars");
+            ToastService.Show("🔍 " + LocalizationService.Get("OcrCopied"), TruncateForToast(text), ResultToastMs);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticsService.Log("OCR", ex.Message);
+            ToastService.Show("🔍 " + LocalizationService.Get("AppTitle"), $"{LocalizationService.Get("StateError")}: {ex.Message}");
+        }
+        finally
+        {
+            SetState(_state);
+        }
+    }
+
+    /// <summary>Copies the current selection and shows its VI⇄EN translation in a toast.</summary>
+    public async Task TranslateClipboardAsync()
+    {
+        DictationService.SendCtrlC();
+        await Task.Delay(120);
+        var text = CaptureService.GetClipboardText();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            ToastService.Show("🌐 " + LocalizationService.Get("QaTranslate"), LocalizationService.Get("ClipboardEmpty"));
+            return;
+        }
+
+        var apiKey = GetCurrentApiKey();
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            ToastService.Show(LocalizationService.Get("AppTitle"), LocalizationService.Get("NoApiKey"));
+            SettingsRequested?.Invoke();
+            return;
+        }
+
+        StatusText.Text = "🌐 …";
+        try
+        {
+            var translated = await GeminiRestClient.GenerateTextAsync(apiKey, TranslatePrompt + "\n\n" + text);
+            ToastService.Show("🌐 " + LocalizationService.Get("QaTranslate"), TruncateForToast(translated), ResultToastMs);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticsService.Log("Translate", ex.Message);
+            ToastService.Show("🌐 " + LocalizationService.Get("QaTranslate"), $"{LocalizationService.Get("StateError")}: {ex.Message}");
+        }
+        finally
+        {
+            SetState(_state);
+        }
+    }
+
+    /// <summary>
+    /// Applies a preset bundle of settings: "meeting" (system audio + silence gate + 2-column transcript)
+    /// or "coding" (context persona + active-window capture + Dev persona prompt). Saves and re-applies settings.
+    /// Returns false for unknown macros.
+    /// </summary>
+    public bool ApplyMacro(string macro)
+    {
+        if (!ApplyMacroToSettings(_settings, macro))
+        {
+            return false;
+        }
+
+        _settingsStore.Save(_settings);
+        ApplySettings(_settings);
+        if (_settings.TranscriptSideBySide)
+        {
+            _transcriptWindow.SetSideBySide(true);
+        }
+
+        var labelKey = macro == TrayService.MacroMeeting ? "MacroMeeting" : "MacroCoding";
+        DiagnosticsService.Log("Macro", $"Applied {macro}");
+        ToastService.Show(LocalizationService.Get("TrayMacros"), "✅ " + LocalizationService.Get(labelKey));
+        return true;
+    }
+
+    /// <summary>Pure settings mutation behind <see cref="ApplyMacro"/> (testable without a window).</summary>
+    public static bool ApplyMacroToSettings(AppSettings settings, string macro)
+    {
+        switch (macro)
+        {
+            case TrayService.MacroMeeting:
+                settings.CaptureSystemAudio = true;
+                settings.EnableSilenceGate = true;
+                settings.TranscriptSideBySide = true;
+                return true;
+            case TrayService.MacroCoding:
+                settings.EnableContextPersona = true;
+                settings.CaptureActiveWindowOnly = true;
+                settings.SystemInstruction = SettingsWindow.BuiltInPresets
+                    .First(p => p.Name == "Dev Helper").Prompt;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static string TruncateForToast(string text) =>
+        text.Length > MaxToastChars ? text[..MaxToastChars] + "…" : text;
+
+    private static bool TrySetClipboardText(string text)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText(text);
+            return true;
+        }
+        catch (System.Runtime.InteropServices.ExternalException ex)
+        {
+            // Clipboard temporarily locked by another process.
+            DiagnosticsService.Log("Clipboard", ex.Message);
+            return false;
+        }
     }
 
     public async Task SmartRewriteSelectedTextAsync()
@@ -998,6 +1305,7 @@ public partial class FloatingWidgetWindow : Window
         _audioService.EnableSilenceGate = _settings.EnableSilenceGate;
         _audioService.SilenceGateThreshold = _settings.SilenceGateThreshold;
         _audioService.PlaybackSpeed = _settings.PlaybackSpeed;
+        _audioService.SuppressPlayback = _settings.SilentMode;
     }
 
     private void RefreshTooltips()
@@ -1570,6 +1878,7 @@ public partial class FloatingWidgetWindow : Window
 
     private void OnWindowMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        RestoreOpacity();
         if (_settings.MiniOrbMode && !_orbPeek)
         {
             _orbPeek = true;
@@ -1579,6 +1888,8 @@ public partial class FloatingWidgetWindow : Window
 
     private void OnWindowMouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        // The 5s auto-dim delay starts when the mouse leaves the pill.
+        _lastMouseMoveOrActiveTick = Environment.TickCount64;
         if (_orbPeek)
         {
             _orbPeek = false;
@@ -1614,7 +1925,8 @@ public partial class FloatingWidgetWindow : Window
 
         if (state == WidgetState.Speaking)
         {
-            if (_settings.EnableVolumeDucking && !_isDucked)
+            // Nothing is played in Silent mode, so there is no reason to lower other apps.
+            if (_settings.EnableVolumeDucking && !_settings.SilentMode && !_isDucked)
             {
                 _volumeDucking.DuckOtherSessions();
                 _isDucked = true;
@@ -1630,6 +1942,13 @@ public partial class FloatingWidgetWindow : Window
             DiagnosticsService.Log("Error", _lastError ?? "Unknown error");
             SoundCueService.PlayCue(CueType.Error, _settings.EnableSoundCues);
         }
+
+        if (state != WidgetState.Idle && _isDimmed)
+        {
+            RestoreOpacity();
+        }
+
+        UpdateCountdownBadge();
     }
 
     private void ReleaseDucking()
@@ -1861,6 +2180,8 @@ public partial class FloatingWidgetWindow : Window
     {
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+        LocalToolsService.ReminderScheduled -= OnReminderScheduled;
         _waveTimer.Stop();
         _activeTimer.Stop();
         _liveVisionTimer.Stop();

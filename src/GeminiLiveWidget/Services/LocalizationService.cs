@@ -163,7 +163,26 @@ public static class LocalizationService
         ["QaFindBugs"] = "Find bugs",
         ["QaSummarize"] = "3-bullet summary",
         ["QuickNoteSaved"] = "Quick note saved.",
-        ["RegionWatchActive"] = "Watching selected region"
+        ["RegionWatchActive"] = "Watching selected region",
+        ["BtnRunHealthCheck"] = "Run Health Check",
+        ["HealthCheckTitle"] = "Startup Health Check",
+        ["HealthAllOk"] = "All systems ready (API Key, Network, Mic, Speaker).",
+        ["HealthIssueFound"] = "Health check warning: {0}",
+        ["LblAutoTheme"] = "Auto-sync Windows Light/Dark theme",
+        ["LblSilentMode"] = "Whisper / Silent mode (mute AI speaker)",
+        ["LblAutoDim"] = "Auto-dim pill when idle (5s)",
+        ["LblVocabulary"] = "Custom Vocabulary / Glossary",
+        ["LblRetentionDays"] = "Auto-clean history & WAV older than (days)",
+        ["LblOcrHotkey"] = "Screenshot OCR Hotkey",
+        ["LblTranslateHotkey"] = "Clipboard Translate Hotkey",
+        ["BtnResetPrompt"] = "Reset",
+        ["BtnBookmark"] = "Bookmark",
+        ["QaConvert"] = "Convert / Math",
+        ["OcrCopied"] = "Extracted text copied to clipboard.",
+        ["TrayQuickToggles"] = "Quick Toggles",
+        ["TrayMacros"] = "Mode Macros",
+        ["MacroMeeting"] = "Meeting Mode",
+        ["MacroCoding"] = "Coding Mode"
     };
 
     private static readonly Dictionary<string, string> Vi = new(StringComparer.Ordinal)
@@ -324,7 +343,26 @@ public static class LocalizationService
         ["QaFindBugs"] = "Tìm bug code",
         ["QaSummarize"] = "Tóm tắt 3 ý",
         ["QuickNoteSaved"] = "Đã lưu ghi chú nhanh.",
-        ["RegionWatchActive"] = "Đang theo dõi vùng chọn"
+        ["RegionWatchActive"] = "Đang theo dõi vùng chọn",
+        ["BtnRunHealthCheck"] = "Kiểm tra hệ thống",
+        ["HealthCheckTitle"] = "Kiểm tra hệ thống",
+        ["HealthAllOk"] = "Hệ thống sẵn sàng (API Key, Mạng, Mic, Loa OK).",
+        ["HealthIssueFound"] = "Cảnh báo hệ thống: {0}",
+        ["LblAutoTheme"] = "Tự đổi theme theo Windows (Sáng/Tối)",
+        ["LblSilentMode"] = "Chế độ ban đêm (tắt loa AI, chỉ hiện chữ)",
+        ["LblAutoDim"] = "Tự làm mờ thanh nổi khi rảnh (5s)",
+        ["LblVocabulary"] = "Từ vựng chuyên ngành / Tên riêng",
+        ["LblRetentionDays"] = "Tự xóa lịch sử & ghi âm cũ hơn (ngày)",
+        ["LblOcrHotkey"] = "Phím tắt OCR ảnh",
+        ["LblTranslateHotkey"] = "Phím tắt Dịch nhanh",
+        ["BtnResetPrompt"] = "Mặc định",
+        ["BtnBookmark"] = "Đánh dấu",
+        ["QaConvert"] = "Đổi / Tính",
+        ["OcrCopied"] = "Đã trích xuất chữ vào Clipboard.",
+        ["TrayQuickToggles"] = "Bật/tắt nhanh",
+        ["TrayMacros"] = "Kịch bản nhanh",
+        ["MacroMeeting"] = "Chế độ Họp",
+        ["MacroCoding"] = "Chế độ Code"
     };
 
     public static string CurrentLanguage { get; set; } = "vi";

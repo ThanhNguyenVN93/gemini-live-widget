@@ -28,6 +28,7 @@ public partial class QuickActionWindow : Window
         ExplainButton.Content = "💡 " + LocalizationService.Get("QaExplain");
         FindBugsButton.Content = "🐞 " + LocalizationService.Get("QaFindBugs");
         SummarizeButton.Content = "📝 " + LocalizationService.Get("QaSummarize");
+        QaConvertButton.Content = "🧮 " + LocalizationService.Get("QaConvert");
 
         var preview = selectedText.ReplaceLineEndings(" ").Trim();
         SelectionPreview.Text = preview.Length > MaxPreviewChars ? preview[..MaxPreviewChars] + "…" : preview;
@@ -41,8 +42,8 @@ public partial class QuickActionWindow : Window
         };
     }
 
-    /// <summary>Builds the prompt sent for a given action tag (Translate / Explain / FindBugs / Summarize).</summary>
-    internal static string BuildPrompt(string action, string text)
+    /// <summary>Builds the prompt sent for a given action tag (Translate / Explain / FindBugs / Summarize / Convert).</summary>
+    public static string BuildPrompt(string action, string text)
     {
         var instruction = action switch
         {
@@ -54,6 +55,8 @@ public partial class QuickActionWindow : Window
                 "Review the following code. List concrete bugs or risky spots, each with a one-line fix. If it is not code or there are no bugs, say so briefly.",
             "Summarize" =>
                 "Summarize the following in exactly 3 concise bullet points, in the same language as the text.",
+            "Convert" =>
+                "If the following contains a currency amount or a measurement, convert it to the most useful other currency/unit(s) (VND/USD for money, metric/imperial for units), using approximate current rates. If it is a math expression or problem, solve it. Answer concisely with the result and at most one short line of working, in the same language as the text.",
             _ => "Respond helpfully and concisely to the following text."
         };
 

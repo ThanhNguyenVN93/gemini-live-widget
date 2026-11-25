@@ -37,6 +37,24 @@ public static class WindowEffectsService
         }
     }
 
+    /// <summary>
+    /// True when Windows "app mode" is Light (HKCU\...\Themes\Personalize\AppsUseLightTheme == 1).
+    /// Returns false (Dark) if the value is missing or cannot be read.
+    /// </summary>
+    public static bool IsWindowsLightTheme()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is int value && value == 1;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static void ApplyAcrylicBackdrop(Window window, bool enabled)
     {
         if (!enabled) return;

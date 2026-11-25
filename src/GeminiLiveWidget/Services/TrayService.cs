@@ -23,7 +23,24 @@ public sealed class TrayService : IDisposable
     private readonly ToolStripMenuItem _updateItem;
     private readonly ToolStripMenuItem _startupItem;
     private readonly ToolStripMenuItem _exitItem;
+    private readonly ToolStripMenuItem _quickTogglesMenu;
+    private readonly ToolStripMenuItem _macrosMenu;
+    private readonly ToolStripMenuItem _macroMeetingItem;
+    private readonly ToolStripMenuItem _macroCodingItem;
+    private readonly Dictionary<string, ToolStripMenuItem> _quickToggleItems = new(StringComparer.Ordinal);
     private readonly Icon _trayIcon;
+
+    /// <summary>Setting names exposed as tray Quick Toggles, with their localization label keys.</summary>
+    public static readonly IReadOnlyList<(string Setting, string LabelKey)> QuickToggleDefinitions =
+    [
+        (nameof(Models.AppSettings.DictationMode), "LblDictationMode"),
+        (nameof(Models.AppSettings.SilentMode), "LblSilentMode"),
+        (nameof(Models.AppSettings.EnableSilenceGate), "LblSilenceGate"),
+        (nameof(Models.AppSettings.AutoTheme), "LblAutoTheme")
+    ];
+
+    public const string MacroMeeting = "meeting";
+    public const string MacroCoding = "coding";
 
     public event Action? ShowHideRequested;
     public event Action? StartStopLiveRequested;
@@ -34,6 +51,12 @@ public sealed class TrayService : IDisposable
     public event Action? CheckUpdatesRequested;
     public event Action<bool>? StartupToggled;
     public event Action? ExitRequested;
+
+    /// <summary>Raised when a Quick Toggle is clicked: (setting name, new checked state).</summary>
+    public event Action<string, bool>? QuickToggleChanged;
+
+    /// <summary>Raised when a Mode Macro is chosen ("meeting" / "coding").</summary>
+    public event Action<string>? MacroSelected;
 
     public TrayService()
     {
@@ -78,10 +101,29 @@ public sealed class TrayService : IDisposable
         _exitItem = new ToolStripMenuItem();
         _exitItem.Click += (_, _) => ExitRequested?.Invoke();
 
+        _quickTogglesMenu = new ToolStripMenuItem();
+        foreach (var (setting, _) in QuickToggleDefinitions)
+        {
+            var item = new ToolStripMenuItem { CheckOnClick = true };
+            item.Click += (_, _) => QuickToggleChanged?.Invoke(setting, item.Checked);
+            _quickToggleItems[setting] = item;
+            _quickTogglesMenu.DropDownItems.Add(item);
+        }
+
+        _macroMeetingItem = new ToolStripMenuItem();
+        _macroMeetingItem.Click += (_, _) => MacroSelected?.Invoke(MacroMeeting);
+        _macroCodingItem = new ToolStripMenuItem();
+        _macroCodingItem.Click += (_, _) => MacroSelected?.Invoke(MacroCoding);
+        _macrosMenu = new ToolStripMenuItem();
+        _macrosMenu.DropDownItems.Add(_macroMeetingItem);
+        _macrosMenu.DropDownItems.Add(_macroCodingItem);
+
         var menu = new ContextMenuStrip();
         menu.Items.Add(_showHideItem);
         menu.Items.Add(_startStopItem);
         menu.Items.Add(_personaMenu);
+        menu.Items.Add(_quickTogglesMenu);
+        menu.Items.Add(_macrosMenu);
         menu.Items.Add(_historyItem);
         menu.Items.Add(_pomodoroItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -115,11 +157,58 @@ public sealed class TrayService : IDisposable
         _updateItem.Text = LocalizationService.Get("TrayCheckUpdates");
         _startupItem.Text = LocalizationService.Get("TrayStartup");
         _exitItem.Text = LocalizationService.Get("TrayExit");
+        _quickTogglesMenu.Text = LocalizationService.Get("TrayQuickToggles");
+        foreach (var (setting, labelKey) in QuickToggleDefinitions)
+        {
+            _quickToggleItems[setting].Text = LocalizationService.Get(labelKey);
+        }
+
+        _macrosMenu.Text = LocalizationService.Get("TrayMacros");
+        _macroMeetingItem.Text = LocalizationService.Get("MacroMeeting");
+        _macroCodingItem.Text = LocalizationService.Get("MacroCoding");
     }
 
     public void SetStartupChecked(bool enabled)
     {
         _startupItem.Checked = enabled;
+    }
+
+    /// <summary>Updates the Quick Toggle check marks to match <paramref name="settings"/>.</summary>
+    public void SyncQuickToggles(Models.AppSettings settings)
+    {
+        foreach (var (setting, _) in QuickToggleDefinitions)
+        {
+            if (TryGetQuickToggle(settings, setting, out var value))
+            {
+                _quickToggleItems[setting].Checked = value;
+            }
+        }
+    }
+
+    /// <summary>Reads a Quick Toggle setting by name. Returns false for unknown names.</summary>
+    public static bool TryGetQuickToggle(Models.AppSettings settings, string setting, out bool value)
+    {
+        switch (setting)
+        {
+            case nameof(Models.AppSettings.DictationMode): value = settings.DictationMode; return true;
+            case nameof(Models.AppSettings.SilentMode): value = settings.SilentMode; return true;
+            case nameof(Models.AppSettings.EnableSilenceGate): value = settings.EnableSilenceGate; return true;
+            case nameof(Models.AppSettings.AutoTheme): value = settings.AutoTheme; return true;
+            default: value = false; return false;
+        }
+    }
+
+    /// <summary>Writes a Quick Toggle setting by name. Returns false for unknown names.</summary>
+    public static bool TrySetQuickToggle(Models.AppSettings settings, string setting, bool value)
+    {
+        switch (setting)
+        {
+            case nameof(Models.AppSettings.DictationMode): settings.DictationMode = value; return true;
+            case nameof(Models.AppSettings.SilentMode): settings.SilentMode = value; return true;
+            case nameof(Models.AppSettings.EnableSilenceGate): settings.EnableSilenceGate = value; return true;
+            case nameof(Models.AppSettings.AutoTheme): settings.AutoTheme = value; return true;
+            default: return false;
+        }
     }
 
     public void UpdateUsageTooltip(Models.UsageStats stats)
