@@ -22,6 +22,14 @@ Floating, Always-on-Top AI Voice Assistant for Windows powered by **Gemini Multi
 - **Live Transcript & History:** Real-time speech-to-paragraph window (`📄`), 2-column Side-by-Side view (`🌐`), Hybrid text chat, Meeting Summary (`📝`), Obsidian Daily Note export (`📓`), **⭐ Bookmarks** (inserts a `⭐ [HH:mm:ss] — Bookmark` marker you can find later in saved history), and searchable Session History (`📚`). The transcript window remembers its position, size, and 2-column mode across restarts.
 - **Toast Notifications:** Reminders, Pomodoro completion, Quick Note saves, OCR/translation results, health warnings, and first-run onboarding appear as non-blocking toasts in the bottom-right corner (click to dismiss) instead of modal dialogs.
 - **Mic & Speaker Test:** Settings includes **🎙 Test Mic** (live level meter for the selected microphone) and **🔊 Test Speaker** (short chime on the selected output device).
+- **Prompt Template Variables:** The System Instruction and Pinned Context can contain `{date}` (`yyyy-MM-dd`), `{time}` (`HH:mm`), `{app}` (the foreground app's process name), and `{lang}` (`English` / `Tiếng Việt`). They are filled in each time a session connects or reconnects, e.g. `Today is {date}; I'm working in {app}. Reply in {lang}.`
+- **14-Day Usage Dashboard:** Settings → **📊 14-Day Stats** opens a compact window listing today plus up to 14 past days, each with total tokens (and a bar sized against the busiest day), active minutes, and estimated cost. It refreshes live while open.
+- **History WAV Replay & Meeting Minutes:** In Session History, **▶ Play WAV** plays the recording for the selected session. It looks for a `session_yyyy-MM-dd_HHmm*.wav` in the recordings folder first, then the nearest recording made before the session ended. If none is found, you can pick a file. Press **⏹ Stop** to stop. **📋 Minutes** saves the selected transcript as a Meeting Minutes Markdown file with Date, Summary & Decisions, Action Items, and Full Transcript sections.
+- **Custom Quick Actions + Color Critique:** In Settings → *Custom Quick Actions*, enter one `Label | Prompt` per line (e.g. `Tweet | Rewrite as a tweet: {text}`). Custom buttons replace the built-in `Alt+A` actions. `{text}` is replaced by the selection; without it, the selection is appended to the prompt. The **🎨 Color / UI** button is always shown: it samples the pixel color under the mouse when `Alt+A` is pressed (`#RRGGBB (rgb(R, G, B))`) and asks Gemini for WCAG contrast against white and black, readable text colors, and a 5-color palette.
+- **Docked Transcript:** With *Dock transcript window to pill* on (the default), the Live Transcript opens attached below the pill (or above it near the bottom of the screen) and follows it when you drag the pill. Turn it off to keep a free-floating transcript that remembers its own position.
+- **Hot Corner:** When enabled, resting the mouse in the top-right 12 px corner of the primary screen for about half a second brings back a hidden widget.
+- **Fullscreen Auto-Hide:** When enabled, the pill hides when a fullscreen app (game, video, presentation) comes to the front and reappears when you leave it. It is never hidden during a live session. If you show it again on purpose while the app is still fullscreen, it stays visible.
+- **Clipboard Mini-History:** Right-click `📋` to see the last 5 clipboard texts the widget has read (from `📋`, `Alt+Q`, `Alt+A`, `Alt+R`, `Alt+T`, plus whatever is on the clipboard when you open the menu). Click an item to send it to Gemini Live. The list is kept in memory only, is never saved to disk, and can be cleared from the menu.
 - **Tools, Quota & Reliability:** Google Search Grounding, Safe Local Tools (`get_current_time`, `copy_to_clipboard`, `open_url`, `open_app`, `set_reminder`, `send_webhook`), Pomodoro 25m Focus Timer, Session Resumption + Auto-Reconnect, Backup API Key Pool (auto-rotate on quota/429), Usage/Token & Cost Tracker (with Tray tooltip), DPAPI-encrypted keys, and redacted Diagnostics Log.
 
 ## Global Hotkeys
@@ -32,11 +40,13 @@ Floating, Always-on-Top AI Voice Assistant for Windows powered by **Gemini Multi
 | `Alt + S` | Capture Screen / Active Window & Ask |
 | `Alt + Q` | Quick Ask on Selected Text |
 | `Alt + R` | Smart Rewrite Selected Text |
-| `Alt + A` | Quick Actions popup on Selected Text (Translate / Explain / Find bugs / Summarize) |
+| `Alt + A` | Quick Actions popup on Selected Text (built-in or custom actions + 🎨 Color / UI critique) |
 | `Alt + N` | Quick Voice Note (saved to Session History) |
 | `Alt + Shift + C` | Screenshot OCR: snip a region → extracted text copied to clipboard |
 | `Alt + T` | Translate selected text (VI ⇄ EN) and show it in a toast |
 | Right-click `👁` | Region Watch (Live Vision on a selected region) |
+| Right-click `📋` | Clipboard Mini-History (last 5 texts, click to send) |
+| Top-right screen corner | Hot Corner: reveal the hidden widget (when enabled) |
 | `Esc` | Stop & Hide to System Tray |
 
 ## Run & Test

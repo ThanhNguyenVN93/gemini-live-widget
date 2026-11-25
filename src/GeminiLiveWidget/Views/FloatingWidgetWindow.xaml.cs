@@ -30,7 +30,16 @@ public partial class FloatingWidgetWindow : Window
     private readonly StringBuilder _dictationBuffer = new();
     private readonly DispatcherTimer _transcriptBoundsSaveTimer;
     private readonly StringBuilder _quickNoteBuffer = new();
+    private readonly ClipboardHistoryService _clipboardHistory = new();
+    private readonly DispatcherTimer _screenWatchTimer;
     private HistoryWindow? _historyWindow;
+
+    // Fullscreen auto-hide: true while the pill is hidden because a fullscreen app took the foreground.
+    private bool _hiddenByFullscreen;
+    private bool _wasForegroundFullscreen;
+
+    // Hot corner: consecutive watch ticks with the cursor parked in the top-right corner.
+    private int _hotCornerTicks;
     private QuickActionWindow? _quickActionWindow;
     private int _activeKeyIndex;
     private System.Timers.Timer? _pomodoroTimer;
@@ -74,6 +83,10 @@ public partial class FloatingWidgetWindow : Window
     private const int MaxDroppedFiles = 5;
     private const int LiveVisionMaxWidth = 1024;
     private const long LiveVisionQuality = 60L;
+    private const int ScreenWatchIntervalMs = 450;
+    private const int HotCornerSizePx = 12;
+    private const int HotCornerTicksRequired = 2;
+    private const int ClipboardMenuMaxChars = 60;
 
     /// <summary>~800ms of 16kHz 16-bit silence sent after push-to-talk release so server VAD ends the turn.</summary>
     private static readonly byte[] PushToTalkSilenceTail = new byte[16000 * 2 * 8 / 10];
@@ -442,7 +455,123 @@ public partial class FloatingWidgetWindow : Window
 
         _liveVisionTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _liveVisionTimer.Tick += async (_, _) => await LiveVisionTickAsync();
+
+        _screenWatchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ScreenWatchIntervalMs) };
+        _screenWatchTimer.Tick += (_, _) => OnScreenWatchTick();
+        _screenWatchTimer.Start();
+
+        LocationChanged += (_, _) => OnWidgetLocationChanged();
     }
+
+    /// <summary>Keeps the transcript window docked to the pill while it moves (when enabled).</summary>
+    private void OnWidgetLocationChanged()
+    {
+        if (_settings.DockTranscriptToPill && _transcriptWindow.IsVisible)
+        {
+            PositionTranscriptWindow();
+        }
+    }
+
+    /// <summary>
+    /// 450ms watcher for Fullscreen Auto-Hide (hide while a fullscreen app is in front, restore afterwards)
+    /// and the top-right Hot Corner (reveal the hidden widget after the cursor rests there for 2 ticks).
+    /// </summary>
+    private void OnScreenWatchTick()
+    {
+        if (_settings.AutoHideFullscreen && !_liveClient.IsConnected)
+        {
+            UpdateFullscreenAutoHide();
+        }
+        else if (_hiddenByFullscreen)
+        {
+            // Feature turned off or a session started while hidden: bring the widget back.
+            RestoreFromFullscreenHide();
+        }
+
+        if (_settings.EnableHotCorner && !IsVisible)
+        {
+            UpdateHotCorner();
+        }
+        else
+        {
+            _hotCornerTicks = 0;
+        }
+    }
+
+    private void UpdateFullscreenAutoHide()
+    {
+        var isFullscreen = FullscreenDetectorService.IsForegroundFullscreen() && !IsOwnProcessForeground();
+
+        // Hide only when a fullscreen app *appears*, so the user can still reveal the widget on purpose.
+        if (isFullscreen && !_wasForegroundFullscreen && IsVisible)
+        {
+            _hiddenByFullscreen = true;
+            Hide();
+        }
+        else if (!isFullscreen && _hiddenByFullscreen)
+        {
+            RestoreFromFullscreenHide();
+        }
+
+        _wasForegroundFullscreen = isFullscreen;
+    }
+
+    private void RestoreFromFullscreenHide()
+    {
+        _hiddenByFullscreen = false;
+        _wasForegroundFullscreen = false;
+        if (!IsVisible)
+        {
+            Show();
+        }
+    }
+
+    private static bool IsOwnProcessForeground()
+    {
+        var active = CaptureService.GetActiveProcessName();
+        if (string.IsNullOrEmpty(active))
+        {
+            return false;
+        }
+
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        return string.Equals(active, self.ProcessName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void UpdateHotCorner()
+    {
+        if (System.Windows.Forms.Screen.PrimaryScreen is not { } primary)
+        {
+            _hotCornerTicks = 0;
+            return;
+        }
+
+        if (!IsInTopRightHotCorner(System.Windows.Forms.Cursor.Position, primary.Bounds, HotCornerSizePx))
+        {
+            _hotCornerTicks = 0;
+            return;
+        }
+
+        if (++_hotCornerTicks < HotCornerTicksRequired)
+        {
+            return;
+        }
+
+        _hotCornerTicks = 0;
+        _hiddenByFullscreen = false;
+        Show();
+        Activate();
+        SetState(_liveClient.IsConnected ? WidgetState.Listening : WidgetState.Idle);
+    }
+
+    /// <summary>
+    /// True when <paramref name="cursor"/> lies within the <paramref name="size"/>×<paramref name="size"/> px square
+    /// at the top-right corner of <paramref name="bounds"/> (Right/Bottom are exclusive, as in <see cref="System.Drawing.Rectangle"/>).
+    /// </summary>
+    public static bool IsInTopRightHotCorner(System.Drawing.Point cursor, System.Drawing.Rectangle bounds, int size) =>
+        size > 0 &&
+        cursor.X >= bounds.Right - size && cursor.X < bounds.Right &&
+        cursor.Y >= bounds.Top && cursor.Y < bounds.Top + size;
 
     private bool ShouldAutoReconnect() =>
         _sessionWanted && _settings.AutoReconnect && _reconnectAttempts < MaxReconnectAttempts;
@@ -491,7 +620,7 @@ public partial class FloatingWidgetWindow : Window
                         apiKey,
                         _settings.Model,
                         _settings.Voice,
-                        _settings.SystemInstruction,
+                        BuildEffectiveSystemInstruction(),
                         enableGoogleSearch: _settings.EnableGoogleSearch,
                         resumptionHandle: handle,
                         enableLocalTools: _settings.EnableLocalTools);
@@ -620,18 +749,18 @@ public partial class FloatingWidgetWindow : Window
 
     private string BuildEffectiveSystemInstruction()
     {
-        var sb = new System.Text.StringBuilder(_settings.SystemInstruction ?? string.Empty);
-        if (_settings.EnableContextPersona)
+        // {date} {time} {app} {lang} are expanded in the user-authored parts (prompt + pinned context).
+        var activeProc = CaptureService.GetActiveProcessName();
+        string Expand(string text) => PromptTemplateService.Expand(text, activeProc, _settings.Language);
+
+        var sb = new System.Text.StringBuilder(Expand(_settings.SystemInstruction ?? string.Empty));
+        if (_settings.EnableContextPersona && !string.IsNullOrWhiteSpace(activeProc))
         {
-            var activeProc = CaptureService.GetActiveProcessName();
-            if (!string.IsNullOrWhiteSpace(activeProc))
-            {
-                sb.Append($"\n[Active App: {activeProc}]");
-            }
+            sb.Append($"\n[Active App: {activeProc}]");
         }
         if (!string.IsNullOrWhiteSpace(_settings.PinnedContext))
         {
-            sb.Append($"\n[Pinned Context]\n{_settings.PinnedContext.Trim()}");
+            sb.Append($"\n[Pinned Context]\n{Expand(_settings.PinnedContext.Trim())}");
         }
         if (!string.IsNullOrWhiteSpace(_settings.CustomVocabulary))
         {
@@ -729,7 +858,7 @@ public partial class FloatingWidgetWindow : Window
     {
         DictationService.SendCtrlC();
         await Task.Delay(120);
-        var text = CaptureService.GetClipboardText();
+        var text = ReadClipboardText();
         if (string.IsNullOrWhiteSpace(text))
         {
             StatusText.Text = LocalizationService.Get("QuickAskEmpty");
@@ -1066,7 +1195,7 @@ public partial class FloatingWidgetWindow : Window
     {
         DictationService.SendCtrlC();
         await Task.Delay(120);
-        var text = CaptureService.GetClipboardText();
+        var text = ReadClipboardText();
         if (string.IsNullOrWhiteSpace(text))
         {
             ToastService.Show("🌐 " + LocalizationService.Get("QaTranslate"), LocalizationService.Get("ClipboardEmpty"));
@@ -1166,7 +1295,7 @@ public partial class FloatingWidgetWindow : Window
     {
         DictationService.SendCtrlC();
         await Task.Delay(120);
-        var text = CaptureService.GetClipboardText();
+        var text = ReadClipboardText();
         var apiKey = GetCurrentApiKey();
         if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(apiKey))
         {
@@ -1196,7 +1325,7 @@ public partial class FloatingWidgetWindow : Window
     {
         DictationService.SendCtrlC();
         await Task.Delay(120);
-        var text = CaptureService.GetClipboardText();
+        var text = ReadClipboardText();
         if (string.IsNullOrWhiteSpace(text))
         {
             StatusText.Text = LocalizationService.Get("ClipboardEmpty");
@@ -1212,7 +1341,11 @@ public partial class FloatingWidgetWindow : Window
         }
 
         _quickActionWindow?.Close();
-        var window = new QuickActionWindow(apiKey, text);
+        var window = new QuickActionWindow(
+            apiKey,
+            text,
+            _settings.CustomQuickActions,
+            CaptureService.GetPixelHexAtCursor());
         window.Closed += (_, _) =>
         {
             if (_quickActionWindow == window)
@@ -2063,7 +2196,7 @@ public partial class FloatingWidgetWindow : Window
             return;
         }
 
-        var text = CaptureService.GetClipboardText();
+        var text = ReadClipboardText();
         if (string.IsNullOrWhiteSpace(text))
         {
             StatusText.Text = LocalizationService.Get("ClipboardEmpty");
@@ -2076,6 +2209,84 @@ public partial class FloatingWidgetWindow : Window
         }
 
         await _liveClient.SendTextPromptAsync(text);
+        _usageTracker.RecordTextSent();
+        StatusText.Text = LocalizationService.Get("ClipboardSent");
+    }
+
+    /// <summary>Reads clipboard text and records it in the in-memory clipboard mini-history.</summary>
+    private string ReadClipboardText()
+    {
+        var text = CaptureService.GetClipboardText();
+        _clipboardHistory.Add(text);
+        return text;
+    }
+
+    /// <summary>Right-click on 📋: lists up to 5 recent clipboard texts; picking one sends it to Gemini Live.</summary>
+    private void OnClipboardRightClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+
+        // Lightweight refresh: include whatever is on the clipboard right now (read only on demand, never polled).
+        _ = ReadClipboardText();
+
+        var menu = new System.Windows.Controls.ContextMenu
+        {
+            PlacementTarget = ClipboardButton,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
+        };
+
+        var items = _clipboardHistory.GetItems();
+        if (items.Count == 0)
+        {
+            menu.Items.Add(new System.Windows.Controls.MenuItem
+            {
+                Header = LocalizationService.Get("ClipboardHistoryEmpty"),
+                IsEnabled = false
+            });
+        }
+        else
+        {
+            foreach (var item in items)
+            {
+                var entry = new System.Windows.Controls.MenuItem
+                {
+                    // Plain TextBlock so '_' is not treated as an access key.
+                    Header = new System.Windows.Controls.TextBlock { Text = FormatClipboardMenuLabel(item, ClipboardMenuMaxChars) },
+                    ToolTip = item.Length > 1000 ? item[..1000] + "…" : item
+                };
+                var captured = item;
+                entry.Click += async (_, _) => await SendClipboardHistoryItemAsync(captured);
+                menu.Items.Add(entry);
+            }
+
+            menu.Items.Add(new System.Windows.Controls.Separator());
+            var clear = new System.Windows.Controls.MenuItem { Header = "🗑 " + LocalizationService.Get("BtnClearTranscript") };
+            clear.Click += (_, _) => _clipboardHistory.Clear();
+            menu.Items.Add(clear);
+        }
+
+        menu.IsOpen = true;
+    }
+
+    /// <summary>Single-line, length-capped label for a clipboard history menu entry.</summary>
+    public static string FormatClipboardMenuLabel(string text, int maxChars)
+    {
+        var oneLine = string.Join(' ', (text ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return maxChars > 0 && oneLine.Length > maxChars ? oneLine[..maxChars] + "…" : oneLine;
+    }
+
+    private async Task SendClipboardHistoryItemAsync(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || !await EnsureConnectedAsync())
+        {
+            return;
+        }
+
+        _clipboardHistory.Add(text);
+        await _liveClient.SendTextPromptAsync(text);
+        _transcriptWindow.MarkTurnComplete();
+        _transcriptWindow.AppendUserDelta(text);
+        _transcriptWindow.MarkTurnComplete();
         _usageTracker.RecordTextSent();
         StatusText.Text = LocalizationService.Get("ClipboardSent");
     }
@@ -2099,7 +2310,7 @@ public partial class FloatingWidgetWindow : Window
         _positioningTranscript = true;
         try
         {
-            if (_settings.TranscriptLeft.HasValue && _settings.TranscriptTop.HasValue)
+            if (!_settings.DockTranscriptToPill && _settings.TranscriptLeft.HasValue && _settings.TranscriptTop.HasValue)
             {
                 var (left, top) = CaptureService.EnsureVisibleOnAnyScreen(
                     _settings.TranscriptLeft, _settings.TranscriptTop, _transcriptWindow.Width, _transcriptWindow.Height);
@@ -2172,8 +2383,18 @@ public partial class FloatingWidgetWindow : Window
         left = Math.Max(workArea.Left, Math.Min(left, workArea.Right - _transcriptWindow.Width));
         top = Math.Max(workArea.Top, top);
 
-        _transcriptWindow.Left = left;
-        _transcriptWindow.Top = top;
+        // Programmatic (docked) moves must not be persisted as the user's free-floating transcript position.
+        var wasPositioning = _positioningTranscript;
+        _positioningTranscript = true;
+        try
+        {
+            _transcriptWindow.Left = left;
+            _transcriptWindow.Top = top;
+        }
+        finally
+        {
+            _positioningTranscript = wasPositioning;
+        }
     }
 
     protected override void OnClosed(EventArgs e)
@@ -2186,6 +2407,7 @@ public partial class FloatingWidgetWindow : Window
         _activeTimer.Stop();
         _liveVisionTimer.Stop();
         _callCheckTimer.Stop();
+        _screenWatchTimer.Stop();
         if (_transcriptBoundsSaveTimer.IsEnabled)
         {
             SaveTranscriptBounds();

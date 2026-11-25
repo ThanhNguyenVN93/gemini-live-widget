@@ -78,4 +78,13 @@ public sealed class AppSettings
     public int RetentionDays { get; set; } = 30;
     public string OcrHotkey { get; set; } = "Alt+Shift+C";
     public string TranslateHotkey { get; set; } = "Alt+T";
+
+    // Pass 1: fullscreen auto-hide, hot corner, docked transcript, custom quick actions
+    public bool AutoHideFullscreen { get; set; } = false;
+    public bool EnableHotCorner { get; set; } = false;
+    public bool DockTranscriptToPill { get; set; } = true;
+    public List<QuickActionItem> CustomQuickActions { get; set; } = new();
 }
+
+/// <summary>A user-defined Quick Action (Alt+A menu) entry.</summary>
+public sealed record QuickActionItem(string Label, string Prompt);

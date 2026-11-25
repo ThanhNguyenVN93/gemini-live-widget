@@ -254,6 +254,8 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <CheckBox x:Name="SnapToEdgeBox" Grid.Row="0" Grid.Column="0" Content="Snap to edge"/>
                     <CheckBox x:Name="WakeWordBox" Grid.Row="0" Grid.Column="1" Content="Local Wake Word"/>
@@ -265,6 +267,9 @@
                     <CheckBox x:Name="AutoThemeBox" Grid.Row="3" Grid.Column="1" Content="Auto theme"/>
                     <CheckBox x:Name="SilentModeBox" Grid.Row="4" Grid.Column="0" Content="Silent mode"/>
                     <CheckBox x:Name="AutoDimBox" Grid.Row="4" Grid.Column="1" Content="Auto-dim when idle"/>
+                    <CheckBox x:Name="AutoHideFullscreenBox" Grid.Row="5" Grid.Column="0" Content="Auto-hide in fullscreen"/>
+                    <CheckBox x:Name="HotCornerBox" Grid.Row="5" Grid.Column="1" Content="Hot corner"/>
+                    <CheckBox x:Name="DockTranscriptBox" Grid.Row="6" Grid.Column="0" Content="Dock transcript"/>
                 </Grid>
 
                 <TextBlock x:Name="LblSilenceThreshold" Text="Silence Gate Threshold" FontWeight="SemiBold" Margin="0,0,0,4"/>
@@ -406,10 +411,25 @@
                          BorderBrush="#334155"
                          Margin="0,0,0,12"/>
 
+                <TextBlock x:Name="LblCustomQuickActions" Text="Custom Quick Actions" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                <TextBox x:Name="CustomQuickActionsBox"
+                         InputMethod.IsInputMethodEnabled="True"
+                         AcceptsReturn="True"
+                         TextWrapping="NoWrap"
+                         HorizontalScrollBarVisibility="Auto"
+                         VerticalScrollBarVisibility="Auto"
+                         Height="72"
+                         Padding="6,5"
+                         Background="#1E293B"
+                         Foreground="#F8FAFC"
+                         BorderBrush="#334155"
+                         Margin="0,0,0,12"/>
+
                 <TextBlock x:Name="LblUsageStats" Text="Usage today" FontWeight="SemiBold" Margin="0,0,0,4"/>
                 <Grid Margin="0,0,0,12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="UsageSummaryText"
@@ -428,6 +448,15 @@
                             BorderThickness="0"
                             Click="OnResetUsageClick"
                             Content="Reset"/>
+                    <Button x:Name="UsageDashboardButton"
+                            Grid.Column="2"
+                            Margin="6,0,0,0"
+                            Padding="10,4"
+                            Background="#334155"
+                            Foreground="#F8FAFC"
+                            BorderThickness="0"
+                            Click="OnUsageDashboardClick"
+                            Content="📊 14-Day Stats"/>
                 </Grid>
             </StackPanel>
         </ScrollViewer>

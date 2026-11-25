@@ -111,6 +111,34 @@ public sealed class HistoryService
         return deleted;
     }
 
+    /// <summary>
+    /// Wraps a transcript in a structured Meeting Minutes Markdown template
+    /// (Date, Summary &amp; Decisions, Action Items, Full Transcript).
+    /// </summary>
+    public static string FormatMeetingMinutes(string transcript, DateTime? timestamp = null)
+    {
+        var t = timestamp ?? DateTime.Now;
+        var body = string.IsNullOrWhiteSpace(transcript) ? "_(empty)_" : transcript.Trim();
+
+        var sb = new StringBuilder();
+        sb.AppendLine("# Meeting Minutes");
+        sb.AppendLine();
+        sb.Append("**Date:** ").AppendLine(t.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture));
+        sb.AppendLine();
+        sb.AppendLine("## Summary & Decisions");
+        sb.AppendLine();
+        sb.AppendLine("- ");
+        sb.AppendLine();
+        sb.AppendLine("## Action Items");
+        sb.AppendLine();
+        sb.AppendLine("- [ ] ");
+        sb.AppendLine();
+        sb.AppendLine("## Full Transcript");
+        sb.AppendLine();
+        sb.AppendLine(body);
+        return sb.ToString();
+    }
+
     public static string? AppendToObsidianDailyNote(string vaultPath, string transcriptContent, DateTime? date = null)
     {
         if (string.IsNullOrWhiteSpace(vaultPath) || string.IsNullOrWhiteSpace(transcriptContent))

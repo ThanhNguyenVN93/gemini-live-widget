@@ -64,6 +64,7 @@ public partial class SettingsWindow : Window
         else
         {
             ResetUsageButton.IsEnabled = false;
+            UsageDashboardButton.IsEnabled = false;
         }
 
         Loaded += OnWindowLoaded;
@@ -97,6 +98,53 @@ public partial class SettingsWindow : Window
         _usageTracker?.ResetToday();
         RefreshUsageSummary();
     }
+
+    private void OnUsageDashboardClick(object sender, RoutedEventArgs e)
+    {
+        if (_usageTracker is null)
+        {
+            return;
+        }
+
+        new UsageDashboardWindow(_usageTracker) { Owner = this }.Show();
+    }
+
+    /// <summary>
+    /// Parses the Custom Quick Actions box: one <c>Label | Prompt</c> per line (split on the first '|').
+    /// Blank lines and lines missing a label or prompt are skipped.
+    /// </summary>
+    public static List<QuickActionItem> ParseCustomQuickActions(string? text)
+    {
+        var result = new List<QuickActionItem>();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return result;
+        }
+
+        foreach (var rawLine in text.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var sep = rawLine.IndexOf('|', StringComparison.Ordinal);
+            if (sep <= 0)
+            {
+                continue;
+            }
+
+            var label = rawLine[..sep].Trim();
+            var prompt = rawLine[(sep + 1)..].Trim();
+            if (label.Length > 0 && prompt.Length > 0)
+            {
+                result.Add(new QuickActionItem(label, prompt));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Serializes custom quick actions back to the <c>Label | Prompt</c> per-line text format.</summary>
+    public static string FormatCustomQuickActions(IEnumerable<QuickActionItem>? actions) =>
+        string.Join(Environment.NewLine, (actions ?? Enumerable.Empty<QuickActionItem>())
+            .Where(a => a is not null && !string.IsNullOrWhiteSpace(a.Label) && !string.IsNullOrWhiteSpace(a.Prompt))
+            .Select(a => $"{a.Label.Trim()} | {a.Prompt.Trim()}"));
 
     private void OnPresetSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -142,6 +190,11 @@ public partial class SettingsWindow : Window
         LblPresets.Text = LocalizationService.Get("LblPresets");
         LblUsageStats.Text = LocalizationService.Get("LblUsageStats");
         ResetUsageButton.Content = LocalizationService.Get("BtnResetUsage");
+        UsageDashboardButton.Content = "📊 " + LocalizationService.Get("BtnUsageDashboard");
+        SetWrappedLabel(AutoHideFullscreenBox, "LblAutoHideFullscreen");
+        SetWrappedLabel(HotCornerBox, "LblHotCorner");
+        SetWrappedLabel(DockTranscriptBox, "LblDockTranscript");
+        LblCustomQuickActions.Text = LocalizationService.Get("LblCustomQuickActions");
         GoogleSearchBox.Content = LocalizationService.Get("LblGoogleSearch");
         GoogleSearchBox.ToolTip = LocalizationService.Get("TipGoogleSearch");
         AutoReconnectBox.Content = LocalizationService.Get("LblAutoReconnect");
@@ -316,6 +369,10 @@ public partial class SettingsWindow : Window
         RetentionDaysBox.Text = Math.Clamp(_settings.RetentionDays, 0, MaxRetentionDays).ToString(System.Globalization.CultureInfo.InvariantCulture);
         OcrHotkeyBox.Text = _settings.OcrHotkey;
         TranslateHotkeyBox.Text = _settings.TranslateHotkey;
+        AutoHideFullscreenBox.IsChecked = _settings.AutoHideFullscreen;
+        HotCornerBox.IsChecked = _settings.EnableHotCorner;
+        DockTranscriptBox.IsChecked = _settings.DockTranscriptToPill;
+        CustomQuickActionsBox.Text = FormatCustomQuickActions(_settings.CustomQuickActions);
         SelectByTag(PlaybackSpeedBox, _settings.PlaybackSpeed.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
         SelectByTag(ThemeBox, _settings.Theme);
 
@@ -394,6 +451,10 @@ public partial class SettingsWindow : Window
         _settings.RetentionDays = ParseRetentionDays(RetentionDaysBox.Text, _settings.RetentionDays);
         _settings.OcrHotkey = OcrHotkeyBox.Text.Trim();
         _settings.TranslateHotkey = TranslateHotkeyBox.Text.Trim();
+        _settings.AutoHideFullscreen = AutoHideFullscreenBox.IsChecked == true;
+        _settings.EnableHotCorner = HotCornerBox.IsChecked == true;
+        _settings.DockTranscriptToPill = DockTranscriptBox.IsChecked == true;
+        _settings.CustomQuickActions = ParseCustomQuickActions(CustomQuickActionsBox.Text);
         if (PlaybackSpeedBox.SelectedItem is ComboBoxItem speedItem && speedItem.Tag is string speedStr &&
             double.TryParse(speedStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var speed))
         {

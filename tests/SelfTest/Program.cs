@@ -45,6 +45,7 @@ internal static class Program
         TestWave5Features();
         TestPass1Features();
         TestPass2Features();
+        TestPass3Features();
 
         Console.WriteLine($"\nSummary: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
@@ -575,6 +576,200 @@ internal static class Program
                convertPrompt.Contains("convert", StringComparison.OrdinalIgnoreCase) &&
                convertPrompt.Contains("math", StringComparison.OrdinalIgnoreCase),
             "Quick Action Convert prompt");
+    }
+
+    private static void TestPass3Features()
+    {
+        // Prompt template variables
+        var at = new DateTime(2026, 11, 25, 9, 5, 0);
+        Assert(PromptTemplateService.Expand("{date} {time} {app} {lang}", "Code", "en", at) == "2026-11-25 09:05 Code English",
+            "PromptTemplate expands {date} {time} {app} {lang} (en)");
+        Assert(PromptTemplateService.Expand("Lang={lang}; App={app}", null, "vi", at) == "Lang=Tiếng Việt; App=",
+            "PromptTemplate {lang}=Tiếng Việt for vi, {app} empty when unknown");
+        Assert(PromptTemplateService.Expand(string.Empty, "x", "en", at) == string.Empty &&
+               PromptTemplateService.Expand("no vars", "x", "en", at) == "no vars",
+            "PromptTemplate leaves empty/plain text unchanged");
+
+        // Clipboard mini-history
+        var clip = new ClipboardHistoryService();
+        for (var i = 1; i <= 7; i++)
+        {
+            clip.Add($"item{i}");
+        }
+        clip.Add("   ");
+        var clipItems = clip.GetItems();
+        Assert(clipItems.Count == ClipboardHistoryService.MaxItems && ClipboardHistoryService.MaxItems == 5 &&
+               clipItems[0] == "item7" && clipItems[4] == "item3",
+            "ClipboardHistory keeps 5 most-recent items, ignores blanks");
+        clip.Add("item4");
+        clipItems = clip.GetItems();
+        Assert(clipItems.Count == 5 && clipItems[0] == "item4" && clipItems.Count(x => x == "item4") == 1,
+            "ClipboardHistory dedupes and moves re-added item to front");
+        clip.Clear();
+        Assert(clip.GetItems().Count == 0, "ClipboardHistory.Clear empties history");
+        Assert(GeminiLiveWidget.Views.FloatingWidgetWindow.FormatClipboardMenuLabel("a\r\n  b\tc", 60) == "a b c" &&
+               GeminiLiveWidget.Views.FloatingWidgetWindow.FormatClipboardMenuLabel(new string('x', 70), 60) == new string('x', 60) + "…",
+            "Clipboard menu label is single-line and capped");
+
+        // Fullscreen detection
+        var monitor = new System.Drawing.Rectangle(0, 0, 1920, 1080);
+        Assert(FullscreenDetectorService.IsRectFullscreen(monitor, monitor, "Chrome_WidgetWin_1"),
+            "IsRectFullscreen detects full monitor rect");
+        Assert(FullscreenDetectorService.IsRectFullscreen(System.Drawing.Rectangle.FromLTRB(-8, -8, 1928, 1088), monitor, "GameWnd"),
+            "IsRectFullscreen accepts rect overhanging the monitor");
+        Assert(!FullscreenDetectorService.IsRectFullscreen(monitor, monitor, "Progman") &&
+               !FullscreenDetectorService.IsRectFullscreen(monitor, monitor, "WorkerW") &&
+               !FullscreenDetectorService.IsRectFullscreen(monitor, monitor, "Shell_TrayWnd"),
+            "IsRectFullscreen ignores Progman/WorkerW/Shell_TrayWnd");
+        Assert(!FullscreenDetectorService.IsRectFullscreen(new System.Drawing.Rectangle(0, 0, 1920, 1040), monitor, "Notepad") &&
+               !FullscreenDetectorService.IsRectFullscreen(System.Drawing.Rectangle.Empty, monitor, "Notepad"),
+            "IsRectFullscreen rejects maximized-with-taskbar and empty rects");
+        var second = new System.Drawing.Rectangle(1920, 0, 2560, 1440);
+        Assert(FullscreenDetectorService.IsRectFullscreen(second, second, "mpv") &&
+               !FullscreenDetectorService.IsRectFullscreen(monitor, second, "mpv"),
+            "IsRectFullscreen works on a secondary monitor");
+
+        // Hot corner geometry (12px top-right square; Right is exclusive)
+        Assert(GeminiLiveWidget.Views.FloatingWidgetWindow.IsInTopRightHotCorner(new System.Drawing.Point(1919, 0), monitor, 12) &&
+               GeminiLiveWidget.Views.FloatingWidgetWindow.IsInTopRightHotCorner(new System.Drawing.Point(1908, 11), monitor, 12) &&
+               !GeminiLiveWidget.Views.FloatingWidgetWindow.IsInTopRightHotCorner(new System.Drawing.Point(1907, 0), monitor, 12) &&
+               !GeminiLiveWidget.Views.FloatingWidgetWindow.IsInTopRightHotCorner(new System.Drawing.Point(1919, 12), monitor, 12) &&
+               !GeminiLiveWidget.Views.FloatingWidgetWindow.IsInTopRightHotCorner(new System.Drawing.Point(0, 0), monitor, 12),
+            "Hot corner detects only the 12px top-right square");
+
+        // Color info
+        Assert(CaptureService.FormatColorInfo(System.Drawing.Color.FromArgb(255, 18, 52, 86)) == "#123456 (rgb(18, 52, 86))" &&
+               CaptureService.FormatColorInfo(System.Drawing.Color.FromArgb(255, 255, 0, 10)) == "#FF000A (rgb(255, 0, 10))",
+            "FormatColorInfo #RRGGBB (rgb(R, G, B))");
+
+        // Meeting minutes
+        var minutes = HistoryService.FormatMeetingMinutes("  Alice: hello  ", new DateTime(2026, 11, 25, 14, 30, 0));
+        var iTitle = minutes.IndexOf("# Meeting Minutes", StringComparison.Ordinal);
+        var iDate = minutes.IndexOf("**Date:** 2026-11-25 14:30", StringComparison.Ordinal);
+        var iSummary = minutes.IndexOf("## Summary & Decisions", StringComparison.Ordinal);
+        var iActions = minutes.IndexOf("## Action Items", StringComparison.Ordinal);
+        var iTranscript = minutes.IndexOf("## Full Transcript", StringComparison.Ordinal);
+        var iBody = minutes.IndexOf("Alice: hello", StringComparison.Ordinal);
+        Assert(iTitle == 0 && iTitle < iDate && iDate < iSummary && iSummary < iActions && iActions < iTranscript && iTranscript < iBody &&
+               minutes.Contains("- [ ] ", StringComparison.Ordinal),
+            "FormatMeetingMinutes structure (Date, Summary, Action Items, Transcript)");
+        Assert(HistoryService.FormatMeetingMinutes("   ", new DateTime(2026, 1, 1)).Contains("_(empty)_", StringComparison.Ordinal),
+            "FormatMeetingMinutes empty placeholder");
+
+        // History WAV matching
+        string[] wavs =
+        [
+            @"C:\rec\session_2026-11-25_141005.wav",
+            @"C:\rec\session_2026-11-25_093000.wav",
+            @"C:\rec\session_2026-11-25_143005.wav",
+            @"C:\rec\other.wav"
+        ];
+        Assert(GeminiLiveWidget.Views.HistoryWindow.FindMatchingWav(@"C:\h\2026-11-25_143012.md", wavs) == wavs[2],
+            "FindMatchingWav prefers session_yyyy-MM-dd_HHmm prefix match");
+        Assert(GeminiLiveWidget.Views.HistoryWindow.FindMatchingWav(@"C:\h\2026-11-25_142500_2.md", wavs) == wavs[0],
+            "FindMatchingWav falls back to a recording started before the session over a closer later one");
+        Assert(GeminiLiveWidget.Views.HistoryWindow.FindMatchingWav(@"C:\h\2026-11-26_235900.md", wavs) is null &&
+               GeminiLiveWidget.Views.HistoryWindow.FindMatchingWav(@"C:\h\notes.md", wavs) is null,
+            "FindMatchingWav returns null when nothing is close or the name has no timestamp");
+
+        // Usage dashboard rows
+        var snap = new UsageStats
+        {
+            Date = "2026-11-25", PromptTokens = 1_000_000, ResponseTokens = 0, TotalTokens = 1_000, TotalSeconds = 90,
+            DailyHistory =
+            [
+                new DailyUsageEntry { Date = "2026-11-23", TotalTokens = 4_000, PromptTokens = 3_000, ResponseTokens = 1_000, TotalSeconds = 600 },
+                new DailyUsageEntry { Date = "2026-11-24", TotalTokens = 2_000, TotalSeconds = 120 }
+            ]
+        };
+        var rows = GeminiLiveWidget.Views.UsageDashboardWindow.BuildRows(snap);
+        Assert(rows.Count == 3 && rows[0].IsToday && rows[0].Date == "2026-11-25" &&
+               rows[1].Date == "2026-11-24" && rows[2].Date == "2026-11-23" &&
+               rows[2].BarFraction == 1.0 && Math.Abs(rows[0].BarFraction - 0.25) < 1e-9 &&
+               rows[0].Minutes == 1.5 && rows[2].Minutes == 10 &&
+               rows[0].CostUsd == UsageTrackerService.EstimateCostUsd(1_000_000, 0),
+            "UsageDashboard rows: today first, newest-first history, proportional bars, minutes, cost");
+        var manyDays = new UsageStats { Date = "2026-12-31" };
+        for (var d = 1; d <= 20; d++)
+        {
+            manyDays.DailyHistory.Add(new DailyUsageEntry { Date = $"2026-12-{d:00}", TotalTokens = d });
+        }
+        var capped = GeminiLiveWidget.Views.UsageDashboardWindow.BuildRows(manyDays);
+        Assert(capped.Count == 1 + GeminiLiveWidget.Views.UsageDashboardWindow.MaxHistoryDays && capped[1].Date == "2026-12-20" &&
+               GeminiLiveWidget.Views.UsageDashboardWindow.BuildRows(new UsageStats { Date = "2026-01-01" }).Single().BarFraction == 0,
+            "UsageDashboard caps history at 14 days and handles zero usage");
+
+        // Custom quick actions
+        var parsed = GeminiLiveWidget.Views.SettingsWindow.ParseCustomQuickActions(
+            "Tweet | Rewrite as a tweet: {text}\r\n\r\nno separator\n | missing label\nEmpty prompt |  \n  SQL  |  Explain this SQL | carefully ");
+        Assert(parsed.Count == 2 && parsed[0] == new QuickActionItem("Tweet", "Rewrite as a tweet: {text}") &&
+               parsed[1] == new QuickActionItem("SQL", "Explain this SQL | carefully"),
+            "ParseCustomQuickActions splits on first '|' and skips invalid lines");
+        var formatted = GeminiLiveWidget.Views.SettingsWindow.FormatCustomQuickActions(parsed);
+        Assert(GeminiLiveWidget.Views.SettingsWindow.ParseCustomQuickActions(formatted).SequenceEqual(parsed) &&
+               GeminiLiveWidget.Views.SettingsWindow.FormatCustomQuickActions(null) == string.Empty,
+            "Custom Quick Actions format/parse round-trip");
+        Assert(GeminiLiveWidget.Views.QuickActionWindow.BuildCustomPrompt("Tweet: {text}", "hi") == "Tweet: hi" &&
+               GeminiLiveWidget.Views.QuickActionWindow.BuildCustomPrompt(" Explain ", "x = 1") == "Explain\n\nx = 1",
+            "Custom quick action prompt substitutes {text} or appends selection");
+        var colorPrompt = GeminiLiveWidget.Views.QuickActionWindow.BuildColorCritiquePrompt("#123456 (rgb(18, 52, 86))", "Login button");
+        Assert(colorPrompt.Contains("#123456", StringComparison.Ordinal) &&
+               colorPrompt.Contains("contrast", StringComparison.OrdinalIgnoreCase) &&
+               colorPrompt.Contains("palette", StringComparison.OrdinalIgnoreCase) &&
+               colorPrompt.EndsWith("Login button", StringComparison.Ordinal) &&
+               GeminiLiveWidget.Views.QuickActionWindow.BuildColorCritiquePrompt(null, string.Empty).Contains("No screen color", StringComparison.Ordinal),
+            "Color critique prompt includes color, contrast, palette and context");
+
+        // AppSettings defaults + SettingsStore round-trip
+        var defaults = new AppSettings();
+        Assert(!defaults.AutoHideFullscreen && !defaults.EnableHotCorner && defaults.DockTranscriptToPill &&
+               defaults.CustomQuickActions is { Count: 0 },
+            "Pass3 AppSettings defaults (AutoHideFullscreen/HotCorner off, DockTranscript on, no custom actions)");
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "glw-p3-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SettingsStore(tempDir);
+            store.Save(new AppSettings
+            {
+                AutoHideFullscreen = true,
+                EnableHotCorner = true,
+                DockTranscriptToPill = false,
+                CustomQuickActions = [new QuickActionItem("Dịch", "Dịch sang tiếng Anh: {text}"), new QuickActionItem("SQL", "Explain")]
+            });
+            var loaded = store.Load();
+            Assert(loaded.AutoHideFullscreen && loaded.EnableHotCorner && !loaded.DockTranscriptToPill &&
+                   loaded.CustomQuickActions.Count == 2 &&
+                   loaded.CustomQuickActions[0] == new QuickActionItem("Dịch", "Dịch sang tiếng Anh: {text}") &&
+                   loaded.CustomQuickActions[1] == new QuickActionItem("SQL", "Explain"),
+                "SettingsStore persists AutoHideFullscreen/EnableHotCorner/DockTranscriptToPill/CustomQuickActions");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        // Localization parity for Pass 3 keys
+        string[] keys =
+        [
+            "LblAutoHideFullscreen", "LblHotCorner", "LblDockTranscript", "BtnUsageDashboard", "UsageDashboardTitle",
+            "BtnPlayWav", "BtnStopWav", "BtnExportMinutes", "QaColorCritique", "LblCustomQuickActions",
+            "UsageColDate", "UsageColTokens", "UsageColMinutes", "UsageColCost", "UsageTodayLabel",
+            "UsageDashboardTotal", "UsageDashboardEmpty", "WavPickTitle", "MinutesSaved", "ClipboardHistoryEmpty"
+        ];
+        Assert(keys.All(k => LocalizationService.EnglishTable.ContainsKey(k) && LocalizationService.VietnameseTable.ContainsKey(k)),
+            "Pass3 localization keys present in EN & VI");
+        Assert(LocalizationService.EnglishTable.Keys.ToHashSet().SetEquals(LocalizationService.VietnameseTable.Keys),
+            "EN/VI localization tables have identical key sets");
+        Assert(new[] { "UsageDashboardTotal", "MinutesSaved" }.All(k =>
+                   LocalizationService.EnglishTable[k].Contains("{0}", StringComparison.Ordinal) &&
+                   LocalizationService.VietnameseTable[k].Contains("{0}", StringComparison.Ordinal)) &&
+               LocalizationService.EnglishTable["UsageDashboardTotal"].Contains("{2:F4}", StringComparison.Ordinal) &&
+               LocalizationService.VietnameseTable["UsageDashboardTotal"].Contains("{2:F4}", StringComparison.Ordinal),
+            "Pass3 format strings keep placeholders in EN & VI");
     }
 
     private static string RunTool(string name, string argsJson)

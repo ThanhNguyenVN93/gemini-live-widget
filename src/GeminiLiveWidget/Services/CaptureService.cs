@@ -142,6 +142,30 @@ public static class CaptureService
         }
     }
 
+    /// <summary>Formats a color as <c>#RRGGBB (rgb(R, G, B))</c>.</summary>
+    public static string FormatColorInfo(Color c) =>
+        $"#{c.R:X2}{c.G:X2}{c.B:X2} (rgb({c.R}, {c.G}, {c.B}))";
+
+    /// <summary>Samples the screen pixel under the mouse cursor. Returns an empty string on failure.</summary>
+    public static string GetPixelHexAtCursor()
+    {
+        try
+        {
+            var pos = Cursor.Position;
+            using var bmp = new Bitmap(1, 1, PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.CopyFromScreen(pos, Point.Empty, new Size(1, 1));
+            }
+
+            return FormatColorInfo(bmp.GetPixel(0, 0));
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
     public static byte[] CaptureActiveScreenJpeg(int maxWidth = 1280, long quality = 78L)
     {
         var cursorPos = Cursor.Position;

@@ -108,6 +108,7 @@
                     <Button x:Name="ClipboardButton"
                             Style="{StaticResource CompactPillButton}"
                             Click="OnClipboardClick"
+                            MouseRightButtonUp="OnClipboardRightClick"
                             Content="📋"/>
                     <Button x:Name="SubtitleButton"
                             Style="{StaticResource CompactPillButton}"
