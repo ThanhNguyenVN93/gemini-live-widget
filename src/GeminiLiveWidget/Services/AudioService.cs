@@ -32,6 +32,13 @@ public sealed class AudioService : IDisposable
     private float _silenceGateThreshold = 0.02f;
     private long _lastVoiceTick = long.MinValue / 2;
 
+    // Anti-echo guard while speaker is actively playing buffered AI audio (+ 500ms room-reverb tail).
+    private const long EchoTailCooldownMs = 500;
+    private const float BargeInRmsThreshold = 0.085f;
+    private const int BargeInRequiredChunks = 4;
+    private long _lastPlaybackActiveTick = long.MinValue / 2;
+    private int _bargeInChunkCount;
+
     // 2-way WAV recording state.
     private readonly object _recordLock = new();
     private WaveFileWriter? _wavWriter;
@@ -187,6 +194,7 @@ public sealed class AudioService : IDisposable
         if (!_suppressPlayback)
         {
             _playBuffer.AddSamples(toPlay, 0, toPlay.Length);
+            _lastPlaybackActiveTick = Environment.TickCount64;
         }
 
         WriteSpeakerToRecording(toPlay);
@@ -315,6 +323,8 @@ public sealed class AudioService : IDisposable
     public void ClearPlaybackBuffer()
     {
         _playBuffer?.ClearBuffer();
+        _lastPlaybackActiveTick = long.MinValue / 2;
+        _bargeInChunkCount = 0;
         SpeakerLevelChanged?.Invoke(0f);
     }
 
@@ -330,6 +340,39 @@ public sealed class AudioService : IDisposable
 
         var buffer = e.Buffer;
         var length = e.BytesRecorded;
+
+        var now = Environment.TickCount64;
+        if (!_suppressPlayback && (_playBuffer?.BufferedBytes ?? 0) > 0)
+        {
+            _lastPlaybackActiveTick = now;
+        }
+
+        // Anti-echo guard: while the speaker is playing Gemini's voice (plus 500ms room-reverb tail),
+        // replace speaker bleed with clean silence unless the user is deliberately barging in loudly.
+        if (!_suppressPlayback && (now - _lastPlaybackActiveTick < EchoTailCooldownMs))
+        {
+            var rawRms = ComputeRawRms(buffer, length);
+            if (rawRms >= BargeInRmsThreshold)
+            {
+                _bargeInChunkCount++;
+            }
+            else
+            {
+                _bargeInChunkCount = 0;
+            }
+
+            if (_bargeInChunkCount < BargeInRequiredChunks)
+            {
+                MicLevelChanged?.Invoke(0f);
+                var silence = new byte[length];
+                MicDataAvailable?.Invoke(silence, length);
+                return;
+            }
+        }
+        else
+        {
+            _bargeInChunkCount = 0;
+        }
 
         var loopbackBuffer = _loopbackBuffer;
         if (loopbackBuffer is not null && loopbackBuffer.BufferedBytes > 0)

@@ -105,6 +105,7 @@ public partial class FloatingWidgetWindow : Window
     private int? _sessionParagraphStart;
 
     private bool _isDucked;
+    private bool _serverTurnDone;
     private bool _liveVisionEnabled;
     private bool _visionBusy;
     private bool _pttHeld;
@@ -295,6 +296,7 @@ public partial class FloatingWidgetWindow : Window
                 return;
             }
 
+            _serverTurnDone = false;
             _audioService.EnqueuePlaybackAudio(chunk);
             Dispatcher.BeginInvoke(() =>
             {
@@ -341,7 +343,8 @@ public partial class FloatingWidgetWindow : Window
                     _ = Task.Run(() => DictationService.TypeText(toType));
                 }
             }
-            if (_state == WidgetState.Speaking)
+            _serverTurnDone = true;
+            if (_state == WidgetState.Speaking && !_audioService.HasBufferedPlaybackAudio)
             {
                 SetState(WidgetState.Listening);
             }
@@ -2125,6 +2128,11 @@ public partial class FloatingWidgetWindow : Window
             OrbGlow.Width = glow;
             OrbGlow.Height = glow;
             OrbGlow.Fill = brush;
+        }
+
+        if (_state == WidgetState.Speaking && _serverTurnDone && !_audioService.HasBufferedPlaybackAudio)
+        {
+            SetState(WidgetState.Listening);
         }
 
         // Restore ducked apps once Gemini has finished speaking and buffered audio has drained.
