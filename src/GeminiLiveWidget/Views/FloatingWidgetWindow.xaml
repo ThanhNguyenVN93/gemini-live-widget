@@ -102,6 +102,7 @@
                     <Button x:Name="LiveVisionButton"
                             Style="{StaticResource CompactPillButton}"
                             Click="OnLiveVisionClick"
+                            MouseRightButtonUp="OnLiveVisionRightClick"
                             Opacity="0.55"
                             Content="👁"/>
                     <Button x:Name="ClipboardButton"

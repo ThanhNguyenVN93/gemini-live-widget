@@ -37,6 +37,9 @@ public partial class TranscriptWindow : Window
     public event Action? ObsidianExportRequested;
     public event Action? SummaryRequested;
 
+    /// <summary>Raised when the two-column layout is turned on or off.</summary>
+    public event Action<bool>? SideBySideChanged;
+
     public TranscriptWindow()
     {
         InitializeComponent();
@@ -92,6 +95,7 @@ public partial class TranscriptWindow : Window
         _paragraphs.Clear();
         _paragraphOpen = false;
         LogTextBox.Clear();
+        RefreshColumns();
         UpdateEmptyState();
         Cleared?.Invoke();
     }
@@ -165,11 +169,7 @@ public partial class TranscriptWindow : Window
         }
 
         UpdateEmptyState();
-        if (SideBySideGrid.Visibility == Visibility.Visible)
-        {
-            UserColBox.Text = string.Join("\n\n", _paragraphs.Where(p => p.IsUser).Select(p => p.Text.ToString()));
-            GeminiColBox.Text = string.Join("\n\n", _paragraphs.Where(p => !p.IsUser).Select(p => p.Text.ToString()));
-        }
+        RefreshColumns();
         LogScroll.ScrollToEnd();
     }
 
@@ -182,27 +182,42 @@ public partial class TranscriptWindow : Window
     private void RebuildText()
     {
         LogTextBox.Text = GetFullText();
-        if (SideBySideGrid.Visibility == Visibility.Visible)
-        {
-            UserColBox.Text = string.Join("\n\n", _paragraphs.Where(p => p.IsUser).Select(p => p.Text.ToString()));
-            GeminiColBox.Text = string.Join("\n\n", _paragraphs.Where(p => !p.IsUser).Select(p => p.Text.ToString()));
-        }
+        RefreshColumns();
         UpdateEmptyState();
-        if (SideBySideGrid.Visibility == Visibility.Visible)
-        {
-            UserColBox.Text = string.Join("\n\n", _paragraphs.Where(p => p.IsUser).Select(p => p.Text.ToString()));
-            GeminiColBox.Text = string.Join("\n\n", _paragraphs.Where(p => !p.IsUser).Select(p => p.Text.ToString()));
-        }
         LogScroll.ScrollToEnd();
     }
 
-    private void OnSideBySideClick(object sender, RoutedEventArgs e)
+    private void RefreshColumns()
     {
-        var showSplit = SideBySideGrid.Visibility != Visibility.Visible;
-        SideBySideGrid.Visibility = showSplit ? Visibility.Visible : Visibility.Collapsed;
-        LogScroll.Visibility = showSplit ? Visibility.Collapsed : Visibility.Visible;
-        RebuildText();
+        if (SideBySideGrid.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        UserColBox.Text = string.Join("\n\n", _paragraphs.Where(p => p.IsUser).Select(p => p.Text.ToString()));
+        GeminiColBox.Text = string.Join("\n\n", _paragraphs.Where(p => !p.IsUser).Select(p => p.Text.ToString()));
+        UserColBox.ScrollToEnd();
+        GeminiColBox.ScrollToEnd();
     }
+
+    /// <summary>True when the transcript is shown as two columns (You | Gemini).</summary>
+    public bool IsSideBySide => SideBySideGrid.Visibility == Visibility.Visible;
+
+    /// <summary>Switches between the single log and the two-column (You | Gemini) layout.</summary>
+    public void SetSideBySide(bool enabled)
+    {
+        if (enabled == IsSideBySide)
+        {
+            return;
+        }
+
+        SideBySideGrid.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        LogScroll.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
+        RebuildText();
+        SideBySideChanged?.Invoke(enabled);
+    }
+
+    private void OnSideBySideClick(object sender, RoutedEventArgs e) => SetSideBySide(!IsSideBySide);
 
     private void UpdateEmptyState()
     {

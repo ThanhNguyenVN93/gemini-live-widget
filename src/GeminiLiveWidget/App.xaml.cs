@@ -94,7 +94,11 @@ public partial class App : System.Windows.Application
             _settings.QuickAskHotkey,
             () => Dispatcher.Invoke(() => _widgetWindow.QuickAskSelectedTextAsync()),
             _settings.RewriteHotkey,
-            () => Dispatcher.Invoke(() => _widgetWindow.SmartRewriteSelectedTextAsync()));
+            () => Dispatcher.Invoke(() => _widgetWindow.SmartRewriteSelectedTextAsync()),
+            _settings.QuickActionHotkey,
+            () => Dispatcher.Invoke(() => _widgetWindow.OpenQuickActionAtCursorAsync()),
+            _settings.QuickNoteHotkey,
+            () => Dispatcher.Invoke(() => _widgetWindow.StartQuickNoteAsync()));
     }
 
     private void OpenSettings()

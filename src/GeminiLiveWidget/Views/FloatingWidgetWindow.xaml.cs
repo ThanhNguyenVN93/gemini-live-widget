@@ -28,12 +28,29 @@ public partial class FloatingWidgetWindow : Window
     private readonly DispatcherTimer _liveVisionTimer;
     private readonly DispatcherTimer _callCheckTimer;
     private readonly StringBuilder _dictationBuffer = new();
+    private readonly DispatcherTimer _transcriptBoundsSaveTimer;
+    private readonly StringBuilder _quickNoteBuffer = new();
     private HistoryWindow? _historyWindow;
+    private QuickActionWindow? _quickActionWindow;
     private int _activeKeyIndex;
     private System.Timers.Timer? _pomodoroTimer;
-    private static readonly System.Net.Http.HttpClient RewriteHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
+
+    // Region Watch: when set, Live Vision captures only this screen rectangle (physical pixels).
+    private System.Drawing.Rectangle? _watchRegion;
+
+    // Quick Note: one-shot dictation session whose user transcript is saved to history.
+    private TaskCompletionSource? _quickNoteDone;
+    private volatile bool _quickNoteActive;
+
+    // Suppresses transcript bounds persistence while the window is positioned programmatically.
+    private bool _positioningTranscript;
 
     private const int MaxReconnectAttempts = 3;
+    private const int QuickNoteMaxSeconds = 60;
+    private const int OnboardingToastMs = 15000;
+    private const int PomodoroToastMs = 10000;
+    private const string QuickNoteInstruction =
+        "You are a silent note-taking assistant. The user is dictating a short note. Do not answer it; reply only with the single word OK.";
     private const double PillWidth = 420;
     private const double PillHeight = 62;
     private const double OrbSize = 54;
@@ -102,12 +119,29 @@ public partial class FloatingWidgetWindow : Window
         _usageTracker.UsageUpdated += stats => Dispatcher.BeginInvoke(() =>
             _transcriptWindow.UpdateUsage(stats, _settings.DailyTokenWarningLimit));
 
+        _transcriptBoundsSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _transcriptBoundsSaveTimer.Tick += (_, _) => SaveTranscriptBounds();
+        RestoreTranscriptLayout();
+        _transcriptWindow.SideBySideChanged += enabled =>
+        {
+            _settings.TranscriptSideBySide = enabled;
+            _settingsStore.Save(_settings);
+        };
+        _transcriptWindow.LocationChanged += (_, _) => OnTranscriptBoundsChanged();
+        _transcriptWindow.SizeChanged += (_, e) =>
+        {
+            // Ignore the initial layout pass (0x0 -> actual size) when the window is first shown.
+            if (e.PreviousSize.Width > 0 && e.PreviousSize.Height > 0)
+            {
+                OnTranscriptBoundsChanged();
+            }
+        };
+
         _subtitleWindow = new SubtitleWindow();
 
         ApplyLayoutMode();
         ApplyTheme();
         ApplyWindowEffects();
-        LocalToolsService.ConfiguredWebhookUrl = _settings.WebhookUrl;
         LocalToolsService.ConfiguredWebhookUrl = _settings.WebhookUrl;
         RestorePosition();
         Topmost = _settings.AlwaysOnTop;
@@ -132,7 +166,7 @@ public partial class FloatingWidgetWindow : Window
         {
             SoundCueService.PlayCue(CueType.Connected, _settings.EnableSoundCues);
             StatusText.Text = LocalizationService.Get("ReminderFired", msg);
-            System.Windows.MessageBox.Show(msg, LocalizationService.Get("AppTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
+            ToastService.Show("⏰ " + LocalizationService.Get("AppTitle"), LocalizationService.Get("ReminderFired", msg), PomodoroToastMs);
         });
 
         _callCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -156,15 +190,10 @@ public partial class FloatingWidgetWindow : Window
 
         if (string.IsNullOrWhiteSpace(SettingsStore.DecryptApiKey(_settings.EncryptedApiKey)))
         {
-            Dispatcher.BeginInvoke(() =>
-            {
-                System.Windows.MessageBox.Show(
-                    this,
-                    LocalizationService.Get("OnboardingWelcome"),
-                    LocalizationService.Get("AppTitle"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
-            });
+            ToastService.Show(
+                "👋 " + LocalizationService.Get("AppTitle"),
+                LocalizationService.Get("OnboardingWelcome"),
+                OnboardingToastMs);
         }
 
         _audioService.MicDataAvailable += OnMicDataAvailable;
@@ -185,7 +214,13 @@ public partial class FloatingWidgetWindow : Window
             _reconnectAttempts = 0;
             ApplyAudioOptions();
             _audioService.Start(_settings.InputDeviceIndex, _settings.OutputDeviceIndex, _settings.CaptureSystemAudio);
-            if (_settings.PushToTalk)
+            if (_quickNoteActive)
+            {
+                // Quick notes are always hands-free, regardless of push-to-talk.
+                _audioService.IsMuted = false;
+                UpdateMuteVisual();
+            }
+            else if (_settings.PushToTalk)
             {
                 _audioService.IsMuted = !_pttHeld;
                 UpdateMuteVisual();
@@ -212,6 +247,12 @@ public partial class FloatingWidgetWindow : Window
         _liveClient.AudioReceived += chunk =>
         {
             _usageTracker.RecordAudioReceived(chunk.Length);
+            if (_quickNoteActive)
+            {
+                // The model's acknowledgement is not played back during a quick note.
+                return;
+            }
+
             _audioService.EnqueuePlaybackAudio(chunk);
             Dispatcher.BeginInvoke(() =>
             {
@@ -236,6 +277,17 @@ public partial class FloatingWidgetWindow : Window
 
         _liveClient.TurnCompleted += () => Dispatcher.BeginInvoke(() =>
         {
+            if (_quickNoteActive)
+            {
+                // The user's turn has ended (server VAD) once the model completes its reply.
+                if (_quickNoteBuffer.Length > 0)
+                {
+                    _quickNoteDone?.TrySetResult();
+                }
+
+                return;
+            }
+
             _transcriptWindow.MarkTurnComplete();
             _subtitleIsUser = null;
             if (_settings.DictationMode && _dictationBuffer.Length > 0)
@@ -255,12 +307,24 @@ public partial class FloatingWidgetWindow : Window
 
         _liveClient.InputTranscriptReceived += text => Dispatcher.BeginInvoke(() =>
         {
+            if (_quickNoteActive)
+            {
+                _quickNoteBuffer.Append(text);
+                StatusText.Text = "📝 " + _quickNoteBuffer.ToString().Trim();
+                return;
+            }
+
             _transcriptWindow.AppendUserDelta(text);
             FeedSubtitle(isUser: true, text);
         });
 
         _liveClient.OutputTranscriptReceived += text => Dispatcher.BeginInvoke(() =>
         {
+            if (_quickNoteActive)
+            {
+                return;
+            }
+
             _transcriptWindow.AppendGeminiDelta(text);
             FeedSubtitle(isUser: false, text);
             if (_settings.DictationMode)
@@ -274,6 +338,12 @@ public partial class FloatingWidgetWindow : Window
         _liveClient.ErrorOccurred += err => Dispatcher.Invoke(async () =>
         {
             _lastError = err;
+            if (_quickNoteActive)
+            {
+                _quickNoteDone?.TrySetResult();
+                return;
+            }
+
             if (_isReconnecting)
             {
                 // Errors from the socket being replaced must not tear down the new session.
@@ -298,6 +368,13 @@ public partial class FloatingWidgetWindow : Window
 
         _liveClient.Disconnected += () => Dispatcher.BeginInvoke(new Action(async () =>
         {
+            if (_quickNoteActive)
+            {
+                // StartQuickNoteAsync owns cleanup for quick-note sessions.
+                _quickNoteDone?.TrySetResult();
+                return;
+            }
+
             // Stale event from a socket that has already been replaced by a (re)connect.
             if (_isReconnecting || _liveClient.IsConnected)
             {
@@ -772,11 +849,7 @@ public partial class FloatingWidgetWindow : Window
         _pomodoroTimer.Elapsed += (_, _) => Dispatcher.BeginInvoke(() =>
         {
             SoundCueService.PlayCue(CueType.Connected, _settings.EnableSoundCues);
-            System.Windows.MessageBox.Show(
-                LocalizationService.Get("PomodoroDone"),
-                LocalizationService.Get("AppTitle"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            ToastService.Show("🍅 " + LocalizationService.Get("AppTitle"), LocalizationService.Get("PomodoroDone"), PomodoroToastMs);
         });
         _pomodoroTimer.Start();
         StatusText.Text = $"🍅 {minutes}m";
@@ -796,29 +869,10 @@ public partial class FloatingWidgetWindow : Window
         StatusText.Text = LocalizationService.Get("RewritingText");
         try
         {
-            var uri = GeminiLiveProtocol.BuildGenerateContentUri(apiKey);
-            var bodyObj = new
-            {
-                contents = new[]
-                {
-                    new
-                    {
-                        parts = new[]
-                        {
-                            new { text = "Rewrite the following text to be clearer, natural, and professional in the same language. Output ONLY the rewritten text without quotes or explanations:\n\n" + text }
-                        }
-                    }
-                }
-            };
-            var payload = System.Text.Json.JsonSerializer.Serialize(bodyObj);
-            using var content = new System.Net.Http.StringContent(payload, Encoding.UTF8, "application/json");
-            using var resp = await RewriteHttp.PostAsync(uri, content);
-            var json = await resp.Content.ReadAsStringAsync();
-            var rewritten = GeminiLiveProtocol.ParseGenerateContentText(json)?.Trim();
-            if (!string.IsNullOrEmpty(rewritten))
-            {
-                await Task.Run(() => DictationService.TypeText(rewritten));
-            }
+            var rewritten = await GeminiRestClient.GenerateTextAsync(
+                apiKey,
+                "Rewrite the following text to be clearer, natural, and professional in the same language. Output ONLY the rewritten text without quotes or explanations:\n\n" + text);
+            await Task.Run(() => DictationService.TypeText(rewritten));
         }
         catch (Exception ex)
         {
@@ -828,6 +882,115 @@ public partial class FloatingWidgetWindow : Window
         {
             SetState(_state);
         }
+    }
+
+    /// <summary>Copies the current selection and opens the Quick Action popup next to the mouse cursor.</summary>
+    public async Task OpenQuickActionAtCursorAsync()
+    {
+        DictationService.SendCtrlC();
+        await Task.Delay(120);
+        var text = CaptureService.GetClipboardText();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            StatusText.Text = LocalizationService.Get("ClipboardEmpty");
+            return;
+        }
+
+        var apiKey = GetCurrentApiKey();
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            ToastService.Show(LocalizationService.Get("AppTitle"), LocalizationService.Get("NoApiKey"));
+            SettingsRequested?.Invoke();
+            return;
+        }
+
+        _quickActionWindow?.Close();
+        var window = new QuickActionWindow(apiKey, text);
+        window.Closed += (_, _) =>
+        {
+            if (_quickActionWindow == window)
+            {
+                _quickActionWindow = null;
+            }
+        };
+        window.SourceInitialized += (_, _) => WindowEffectsService.ApplyDisplayAffinity(window, _settings.ExcludeFromCapture);
+        _quickActionWindow = window;
+        window.Show();
+    }
+
+    /// <summary>
+    /// One-shot voice note: connects in quick-note mode, records the user's spoken turn (input
+    /// transcription), saves it to history, shows a toast and disconnects. Pressing the hotkey
+    /// again while recording finishes the note immediately.
+    /// </summary>
+    public async Task StartQuickNoteAsync()
+    {
+        if (_quickNoteActive)
+        {
+            _quickNoteDone?.TrySetResult();
+            return;
+        }
+
+        if (_liveClient.IsConnected || _state == WidgetState.Connecting)
+        {
+            // A regular live session is running; don't hijack it.
+            return;
+        }
+
+        var apiKey = GetCurrentApiKey();
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            ToastService.Show(LocalizationService.Get("AppTitle"), LocalizationService.Get("NoApiKey"));
+            SettingsRequested?.Invoke();
+            return;
+        }
+
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _quickNoteDone = done;
+        _quickNoteBuffer.Clear();
+        _quickNoteActive = true;
+        _wakeWordService.Stop();
+        SetState(WidgetState.Connecting);
+
+        var failed = false;
+        try
+        {
+            await _liveClient.ConnectAsync(apiKey, _settings.Model, _settings.Voice, QuickNoteInstruction);
+            await done.Task.WaitAsync(TimeSpan.FromSeconds(QuickNoteMaxSeconds));
+        }
+        catch (TimeoutException)
+        {
+            // Save whatever was captured so far.
+        }
+        catch (Exception ex)
+        {
+            failed = true;
+            _lastError = ex.Message;
+        }
+        finally
+        {
+            try { await _liveClient.DisconnectAsync(); } catch (Exception ex) { DiagnosticsService.Log("QuickNote", ex.Message); }
+            _audioService.Stop();
+            _quickNoteActive = false;
+            _quickNoteDone = null;
+            SetState(failed ? WidgetState.Error : WidgetState.Idle);
+            if (_settings.EnableWakeWord)
+            {
+                _wakeWordService.Start(_settings.InputDeviceIndex);
+            }
+        }
+
+        var note = _quickNoteBuffer.ToString().Trim();
+        _quickNoteBuffer.Clear();
+        if (note.Length == 0)
+        {
+            return;
+        }
+
+        var header = $"# 📝 Quick Note — {DateTime.Now:yyyy-MM-dd HH:mm}{Environment.NewLine}{Environment.NewLine}";
+        _historyService.SaveSession(header + note + Environment.NewLine);
+        DiagnosticsService.Log("QuickNote", $"Saved {note.Length} chars");
+        ToastService.Show("📝 " + LocalizationService.Get("QuickNoteSaved"), note);
     }
 
     private void ApplyAudioOptions()
@@ -843,7 +1006,7 @@ public partial class FloatingWidgetWindow : Window
         MuteButton.ToolTip = LocalizationService.Get("Muted");
         ScreenButton.ToolTip = LocalizationService.Get("TipScreen");
         SnipButton.ToolTip = LocalizationService.Get("TipSnip");
-        LiveVisionButton.ToolTip = LocalizationService.Get("TipLiveVision");
+        LiveVisionButton.ToolTip = LocalizationService.Get(_watchRegion.HasValue ? "RegionWatchActive" : "TipLiveVision");
         ClipboardButton.ToolTip = LocalizationService.Get("TipClipboard");
         SubtitleButton.ToolTip = LocalizationService.Get("TipSubtitles");
         PinButton.ToolTip = LocalizationService.Get("TipPin");
@@ -884,6 +1047,13 @@ public partial class FloatingWidgetWindow : Window
 
     public async Task ToggleLiveSessionAsync()
     {
+        if (_quickNoteActive)
+        {
+            // Finish the running quick note instead of toggling a regular session.
+            _quickNoteDone?.TrySetResult();
+            return;
+        }
+
         if (_liveClient.IsConnected || _state == WidgetState.Connecting)
         {
             _sessionWanted = false;
@@ -1086,6 +1256,28 @@ public partial class FloatingWidgetWindow : Window
         SetLiveVision(true);
     }
 
+    /// <summary>Right-click 👁: pick a screen region and start Live Vision on that region only (Region Watch).</summary>
+    private async void OnLiveVisionRightClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+
+        var snip = new RegionSnipWindow();
+        if (snip.ShowDialog() != true || snip.SelectedRegion is not { } region)
+        {
+            return;
+        }
+
+        if (!await EnsureConnectedAsync())
+        {
+            return;
+        }
+
+        SetLiveVision(true);
+        _watchRegion = region;
+        LiveVisionButton.ToolTip = LocalizationService.Get("RegionWatchActive");
+        StatusText.Text = "👁 " + LocalizationService.Get("RegionWatchActive");
+    }
+
     private void SetLiveVision(bool enabled)
     {
         _liveVisionEnabled = enabled;
@@ -1096,6 +1288,8 @@ public partial class FloatingWidgetWindow : Window
         else
         {
             _liveVisionTimer.Stop();
+            _watchRegion = null;
+            LiveVisionButton.ToolTip = LocalizationService.Get("TipLiveVision");
         }
 
         LiveVisionButton.Opacity = enabled ? 1.0 : 0.55;
@@ -1114,7 +1308,10 @@ public partial class FloatingWidgetWindow : Window
         _visionBusy = true;
         try
         {
-            var jpeg = await Task.Run(() => CaptureCurrentJpeg(LiveVisionMaxWidth, LiveVisionQuality));
+            var region = _watchRegion;
+            var jpeg = await Task.Run(() => region is { } r
+                ? CaptureService.CaptureRegionJpeg(r, LiveVisionMaxWidth, LiveVisionQuality)
+                : CaptureCurrentJpeg(LiveVisionMaxWidth, LiveVisionQuality));
             if (_liveVisionEnabled && _liveClient.IsConnected)
             {
                 await _liveClient.SendImageAsync(jpeg);
@@ -1580,8 +1777,65 @@ public partial class FloatingWidgetWindow : Window
             return;
         }
 
-        PositionTranscriptWindow();
-        _transcriptWindow.Show();
+        _positioningTranscript = true;
+        try
+        {
+            if (_settings.TranscriptLeft.HasValue && _settings.TranscriptTop.HasValue)
+            {
+                var (left, top) = CaptureService.EnsureVisibleOnAnyScreen(
+                    _settings.TranscriptLeft, _settings.TranscriptTop, _transcriptWindow.Width, _transcriptWindow.Height);
+                _transcriptWindow.Left = left;
+                _transcriptWindow.Top = top;
+            }
+            else
+            {
+                PositionTranscriptWindow();
+            }
+
+            _transcriptWindow.Show();
+        }
+        finally
+        {
+            _positioningTranscript = false;
+        }
+    }
+
+    /// <summary>Applies the persisted transcript size and two-column layout (position is applied on show).</summary>
+    private void RestoreTranscriptLayout()
+    {
+        if (_settings.TranscriptWidth is double width && width > 0)
+        {
+            _transcriptWindow.Width = Math.Max(_transcriptWindow.MinWidth, width);
+        }
+
+        if (_settings.TranscriptHeight is double height && height > 0)
+        {
+            _transcriptWindow.Height = Math.Max(_transcriptWindow.MinHeight, height);
+        }
+
+        _transcriptWindow.SetSideBySide(_settings.TranscriptSideBySide);
+    }
+
+    private void OnTranscriptBoundsChanged()
+    {
+        if (_positioningTranscript || !_transcriptWindow.IsVisible || _transcriptWindow.WindowState != WindowState.Normal)
+        {
+            return;
+        }
+
+        // Debounce: drags and resizes raise many events.
+        _transcriptBoundsSaveTimer.Stop();
+        _transcriptBoundsSaveTimer.Start();
+    }
+
+    private void SaveTranscriptBounds()
+    {
+        _transcriptBoundsSaveTimer.Stop();
+        _settings.TranscriptLeft = _transcriptWindow.Left;
+        _settings.TranscriptTop = _transcriptWindow.Top;
+        _settings.TranscriptWidth = _transcriptWindow.ActualWidth;
+        _settings.TranscriptHeight = _transcriptWindow.ActualHeight;
+        _settingsStore.Save(_settings);
     }
 
     private void PositionTranscriptWindow()
@@ -1611,6 +1865,13 @@ public partial class FloatingWidgetWindow : Window
         _activeTimer.Stop();
         _liveVisionTimer.Stop();
         _callCheckTimer.Stop();
+        if (_transcriptBoundsSaveTimer.IsEnabled)
+        {
+            SaveTranscriptBounds();
+        }
+
+        _quickNoteDone?.TrySetResult();
+        _quickActionWindow?.Close();
         _pomodoroTimer?.Dispose();
         _wakeWordService.Dispose();
         EndSessionHousekeeping(playDisconnectCue: false);

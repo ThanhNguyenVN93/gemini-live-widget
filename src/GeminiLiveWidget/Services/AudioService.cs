@@ -205,6 +205,33 @@ public sealed class AudioService : IDisposable
         return output;
     }
 
+    /// <summary>
+    /// Generates a 24kHz 16-bit mono little-endian PCM sine tone (with short fade in/out to avoid clicks)
+    /// suitable for <see cref="EnqueuePlaybackAudio"/> speaker tests.
+    /// </summary>
+    public static byte[] GenerateTestTonePcm24k(double frequencyHz = 440, int durationMs = 350)
+    {
+        const int sampleRate = 24000;
+        const double amplitude = 0.35 * short.MaxValue;
+        if (durationMs <= 0 || frequencyHz <= 0)
+        {
+            return [];
+        }
+
+        var samples = (int)((long)sampleRate * durationMs / 1000);
+        var fadeSamples = Math.Max(1, Math.Min(samples / 2, sampleRate / 100)); // up to 10ms fade
+        var output = new byte[samples * 2];
+        for (var i = 0; i < samples; i++)
+        {
+            var envelope = Math.Min(1.0, Math.Min(i, samples - 1 - i) / (double)fadeSamples);
+            var value = (short)Math.Round(Math.Sin(2 * Math.PI * frequencyHz * i / sampleRate) * amplitude * envelope);
+            output[i * 2] = (byte)(value & 0xFF);
+            output[i * 2 + 1] = (byte)((value >> 8) & 0xFF);
+        }
+
+        return output;
+    }
+
     public string StartRecording(string? outputDirectory = null)
     {
         StopRecording();

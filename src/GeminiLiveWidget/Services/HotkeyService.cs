@@ -45,25 +45,26 @@ public sealed class HotkeyService : IDisposable
         string? quickAskHotkey = null,
         Action? onQuickAsk = null,
         string? rewriteHotkey = null,
-        Action? onRewrite = null)
+        Action? onRewrite = null,
+        string? quickActionHotkey = null,
+        Action? onQuickAction = null,
+        string? quickNoteHotkey = null,
+        Action? onQuickNote = null)
     {
         UnregisterAll();
         RegisterSingle(toggleHotkey, onToggle);
         RegisterSingle(muteHotkey, onMute);
         RegisterSingle(screenHotkey, onScreen);
-        if (!string.IsNullOrWhiteSpace(quickAskHotkey) && onQuickAsk is not null)
-        {
-            RegisterSingle(quickAskHotkey, onQuickAsk);
-        }
-        if (!string.IsNullOrWhiteSpace(rewriteHotkey) && onRewrite is not null)
-        {
-            RegisterSingle(rewriteHotkey, onRewrite);
-        }
+        RegisterSingle(quickAskHotkey, onQuickAsk);
+        RegisterSingle(rewriteHotkey, onRewrite);
+        RegisterSingle(quickActionHotkey, onQuickAction);
+        RegisterSingle(quickNoteHotkey, onQuickNote);
     }
 
-    private void RegisterSingle(string hotkeyText, Action callback)
+    private void RegisterSingle(string? hotkeyText, Action? callback)
     {
-        if (_source is null || !TryParseHotkey(hotkeyText, out var modifiers, out var vk))
+        if (_source is null || callback is null || string.IsNullOrWhiteSpace(hotkeyText) ||
+            !TryParseHotkey(hotkeyText, out var modifiers, out var vk))
         {
             return;
         }

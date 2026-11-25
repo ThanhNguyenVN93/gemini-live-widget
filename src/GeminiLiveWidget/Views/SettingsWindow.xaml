@@ -104,6 +104,42 @@
 
                 <Grid Margin="0,0,0,12">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="TestMicButton"
+                            Grid.Column="0"
+                            Padding="10,4"
+                            Background="#334155"
+                            Foreground="#F8FAFC"
+                            BorderThickness="0"
+                            Click="OnTestMicClick"
+                            Content="🎙 Test Mic"/>
+                    <ProgressBar x:Name="MicTestMeter"
+                                 Grid.Column="1"
+                                 Minimum="0"
+                                 Maximum="100"
+                                 Value="0"
+                                 Height="8"
+                                 Margin="8,0,0,0"
+                                 VerticalAlignment="Center"
+                                 Background="#1E293B"
+                                 Foreground="#38BDF8"
+                                 BorderThickness="0"/>
+                    <Button x:Name="TestSpeakerButton"
+                            Grid.Column="3"
+                            Padding="10,4"
+                            Background="#334155"
+                            Foreground="#F8FAFC"
+                            BorderThickness="0"
+                            Click="OnTestSpeakerClick"
+                            Content="🔊 Test Speaker"/>
+                </Grid>
+
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="10"/>
                         <ColumnDefinition Width="*"/>
@@ -259,6 +295,22 @@
                             <ComboBoxItem Tag="1.2" Content="1.2x"/>
                             <ComboBoxItem Tag="1.4" Content="1.4x"/>
                         </ComboBox>
+                    </StackPanel>
+                </Grid>
+
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="10"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock x:Name="LblQuickActionHotkey" Text="Quick Action" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="QuickActionHotkeyBox" IsReadOnly="True" PreviewKeyDown="OnHotkeyPreviewKeyDown" Padding="6,5" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock x:Name="LblQuickNoteHotkey" Text="Quick Note" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="QuickNoteHotkeyBox" IsReadOnly="True" PreviewKeyDown="OnHotkeyPreviewKeyDown" Padding="6,5" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155"/>
                     </StackPanel>
                 </Grid>
 

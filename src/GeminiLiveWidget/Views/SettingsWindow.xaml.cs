@@ -34,6 +34,8 @@ public partial class SettingsWindow : Window
     private readonly UsageTrackerService? _usageTracker;
     private bool _isPreviewing;
     private bool _isLoadingValues;
+    private AudioService? _micTestAudio;
+    private AudioService? _speakerTestAudio;
 
     public event Action<AppSettings>? SettingsSaved;
 
@@ -190,6 +192,10 @@ public partial class SettingsWindow : Window
         AcrylicBlurBox.ToolTip = LocalizationService.Get("TipAcrylicBlur");
         LblPlaybackSpeed.Text = LocalizationService.Get("LblPlaybackSpeed");
         LblRewriteHotkey.Text = LocalizationService.Get("LblRewriteHotkey");
+        LblQuickActionHotkey.Text = LocalizationService.Get("LblQuickActionHotkey");
+        LblQuickNoteHotkey.Text = LocalizationService.Get("LblQuickNoteHotkey");
+        TestMicButton.Content = "🎙 " + LocalizationService.Get("BtnTestMic");
+        TestSpeakerButton.Content = "🔊 " + LocalizationService.Get("BtnTestSpeaker");
         BrowseKnowledgeButton.Content = LocalizationService.Get("BtnBrowse");
         BrowseObsidianButton.Content = LocalizationService.Get("BtnBrowse");
         ExportConfigButton.Content = LocalizationService.Get("BtnExportConfig");
@@ -292,6 +298,8 @@ public partial class SettingsWindow : Window
         ExcludeCaptureBox.IsChecked = _settings.ExcludeFromCapture;
         AcrylicBlurBox.IsChecked = _settings.EnableAcrylicBlur;
         RewriteHotkeyBox.Text = _settings.RewriteHotkey;
+        QuickActionHotkeyBox.Text = _settings.QuickActionHotkey;
+        QuickNoteHotkeyBox.Text = _settings.QuickNoteHotkey;
         SelectByTag(PlaybackSpeedBox, _settings.PlaybackSpeed.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
         SelectByTag(ThemeBox, _settings.Theme);
 
@@ -361,6 +369,8 @@ public partial class SettingsWindow : Window
         _settings.ExcludeFromCapture = ExcludeCaptureBox.IsChecked == true;
         _settings.EnableAcrylicBlur = AcrylicBlurBox.IsChecked == true;
         _settings.RewriteHotkey = RewriteHotkeyBox.Text.Trim();
+        _settings.QuickActionHotkey = QuickActionHotkeyBox.Text.Trim();
+        _settings.QuickNoteHotkey = QuickNoteHotkeyBox.Text.Trim();
         if (PlaybackSpeedBox.SelectedItem is ComboBoxItem speedItem && speedItem.Tag is string speedStr &&
             double.TryParse(speedStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var speed))
         {
@@ -508,6 +518,113 @@ public partial class SettingsWindow : Window
             PreviewVoiceButton.IsEnabled = true;
             SetStatus(error is null ? string.Empty : $"{LocalizationService.Get("StateError")}: {error}");
         }
+    }
+
+    private int SelectedInputDeviceIndex =>
+        InputDeviceBox.SelectedItem is ComboBoxItem { Tag: int idx } ? idx : _settings.InputDeviceIndex;
+
+    private int SelectedOutputDeviceIndex =>
+        OutputDeviceBox.SelectedItem is ComboBoxItem { Tag: int idx } ? idx : _settings.OutputDeviceIndex;
+
+    /// <summary>Toggles a live microphone level meter for the currently selected input device.</summary>
+    private void OnTestMicClick(object sender, RoutedEventArgs e)
+    {
+        if (_micTestAudio is not null)
+        {
+            StopMicTest();
+            return;
+        }
+
+        var audio = new AudioService();
+        audio.MicLevelChanged += OnMicTestLevel;
+        try
+        {
+            audio.Start(SelectedInputDeviceIndex, SelectedOutputDeviceIndex);
+            _micTestAudio = audio;
+            TestMicButton.Content = "⏹ " + LocalizationService.Get("BtnTestMic");
+            SetStatus(string.Empty);
+        }
+        catch (Exception ex)
+        {
+            audio.MicLevelChanged -= OnMicTestLevel;
+            audio.Dispose();
+            SetStatus($"{LocalizationService.Get("StateError")}: {ex.Message}");
+        }
+    }
+
+    private void OnMicTestLevel(float level) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_micTestAudio is not null)
+            {
+                MicTestMeter.Value = Math.Clamp(level * 100.0, 0, 100);
+            }
+        });
+
+    private void StopMicTest()
+    {
+        var audio = _micTestAudio;
+        _micTestAudio = null;
+        if (audio is not null)
+        {
+            audio.MicLevelChanged -= OnMicTestLevel;
+            audio.Dispose();
+        }
+
+        MicTestMeter.Value = 0;
+        TestMicButton.Content = "🎙 " + LocalizationService.Get("BtnTestMic");
+    }
+
+    /// <summary>Plays a short three-note chime on the currently selected output device.</summary>
+    private async void OnTestSpeakerClick(object sender, RoutedEventArgs e)
+    {
+        if (_speakerTestAudio is not null)
+        {
+            return;
+        }
+
+        var audio = new AudioService();
+        _speakerTestAudio = audio;
+        TestSpeakerButton.IsEnabled = false;
+        try
+        {
+            audio.StartPlaybackOnly(SelectedOutputDeviceIndex);
+            foreach (var freq in new[] { 523.25, 659.25, 783.99 })
+            {
+                audio.EnqueuePlaybackAudio(AudioService.GenerateTestTonePcm24k(freq, 220));
+            }
+
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (_speakerTestAudio == audio && audio.HasBufferedPlaybackAudio && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(100);
+            }
+
+            // Let the output device's latency buffer drain.
+            await Task.Delay(150);
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"{LocalizationService.Get("StateError")}: {ex.Message}");
+        }
+        finally
+        {
+            if (_speakerTestAudio == audio)
+            {
+                _speakerTestAudio = null;
+            }
+
+            audio.Dispose();
+            TestSpeakerButton.IsEnabled = true;
+        }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        StopMicTest();
+        _speakerTestAudio?.Dispose();
+        _speakerTestAudio = null;
+        base.OnClosed(e);
     }
 
     private void OnBrowseKnowledgeClick(object sender, RoutedEventArgs e)

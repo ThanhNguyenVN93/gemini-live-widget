@@ -42,6 +42,7 @@ internal static class Program
         TestWave3Protocol();
         TestWave3LocalizationKeys();
         TestWave4Features();
+        TestWave5Features();
 
         Console.WriteLine($"\nSummary: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
@@ -490,6 +491,79 @@ internal static class Program
         Assert(LocalizationService.EnglishTable["DropSent"].Contains("{0}", StringComparison.Ordinal) &&
                LocalizationService.VietnameseTable["DropSent"].Contains("{0}", StringComparison.Ordinal),
             "Localization DropSent has {0} placeholder in EN & VI");
+    }
+
+    private static void TestWave5Features()
+    {
+        // 24kHz 16-bit mono: 350ms => 8400 samples => 16800 bytes.
+        var tone = AudioService.GenerateTestTonePcm24k();
+        Assert(tone.Length == 24000 * 350 / 1000 * 2, "GenerateTestTonePcm24k default length (350ms @ 24kHz 16-bit mono)");
+        Assert(AudioService.ComputeRawRms(tone, tone.Length) > 0.1f, "GenerateTestTonePcm24k produces audible signal");
+
+        var firstSample = (short)(tone[0] | (tone[1] << 8));
+        var lastSample = (short)(tone[^2] | (tone[^1] << 8));
+        Assert(firstSample == 0 && Math.Abs((int)lastSample) < 200, "GenerateTestTonePcm24k fades in/out (no clicks)");
+
+        var peak = 0;
+        for (var i = 0; i < tone.Length; i += 2)
+        {
+            peak = Math.Max(peak, Math.Abs((int)(short)(tone[i] | (tone[i + 1] << 8))));
+        }
+        Assert(peak > 8000 && peak < short.MaxValue, "GenerateTestTonePcm24k amplitude within range");
+
+        var shortTone = AudioService.GenerateTestTonePcm24k(880, 100);
+        Assert(shortTone.Length == 4800 && shortTone.Length % 2 == 0, "GenerateTestTonePcm24k custom duration");
+        Assert(AudioService.GenerateTestTonePcm24k(440, 0).Length == 0 &&
+               AudioService.GenerateTestTonePcm24k(-1, 100).Length == 0,
+            "GenerateTestTonePcm24k rejects invalid args");
+
+        var defaults = new AppSettings();
+        Assert(defaults.QuickActionHotkey == "Alt+A" && defaults.QuickNoteHotkey == "Alt+N",
+            "AppSettings Quick Action/Note hotkey defaults");
+        Assert(defaults.TranscriptLeft is null && defaults.TranscriptTop is null &&
+               defaults.TranscriptWidth is null && defaults.TranscriptHeight is null && !defaults.TranscriptSideBySide,
+            "AppSettings transcript layout defaults");
+        Assert(HotkeyService.TryParseHotkey(defaults.QuickActionHotkey, out var qaMod, out var qaVk) && qaMod == 0x0001 && qaVk == 0x41 &&
+               HotkeyService.TryParseHotkey(defaults.QuickNoteHotkey, out var qnMod, out var qnVk) && qnMod == 0x0001 && qnVk == 0x4E,
+            "Quick Action/Note default hotkeys parse");
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "glw-w5-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new SettingsStore(tempDir);
+            store.Save(new AppSettings
+            {
+                TranscriptLeft = 10, TranscriptTop = 20, TranscriptWidth = 400, TranscriptHeight = 300,
+                TranscriptSideBySide = true, QuickActionHotkey = "Ctrl+Alt+A"
+            });
+            var loaded = store.Load();
+            Assert(loaded.TranscriptLeft == 10 && loaded.TranscriptTop == 20 && loaded.TranscriptWidth == 400 &&
+                   loaded.TranscriptHeight == 300 && loaded.TranscriptSideBySide && loaded.QuickActionHotkey == "Ctrl+Alt+A" &&
+                   loaded.QuickNoteHotkey == "Alt+N",
+                "SettingsStore persists transcript layout & new hotkeys");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        var body = GeminiLiveProtocol.BuildGenerateContentBody("Xin \"chào\"\n");
+        using (var doc = System.Text.Json.JsonDocument.Parse(body))
+        {
+            Assert(doc.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString() == "Xin \"chào\"\n",
+                "BuildGenerateContentBody structure & escaping");
+        }
+
+        string[] keys =
+        [
+            "LblQuickActionHotkey", "LblQuickNoteHotkey", "BtnTestMic", "BtnTestSpeaker", "QaTranslate",
+            "QaExplain", "QaFindBugs", "QaSummarize", "QuickNoteSaved", "RegionWatchActive"
+        ];
+        Assert(keys.All(k => LocalizationService.EnglishTable.ContainsKey(k) && LocalizationService.VietnameseTable.ContainsKey(k)),
+            "Localization Wave 5 keys present in EN & VI");
     }
 
     private static void TestUpdateService()

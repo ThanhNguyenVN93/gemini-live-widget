@@ -29,6 +29,20 @@ public static class GeminiLiveProtocol
         return new Uri($"https://generativelanguage.googleapis.com/v1beta/{normalized}:generateContent?key={Uri.EscapeDataString(apiKey)}");
     }
 
+    /// <summary>Builds a single-turn, text-only generateContent request body.</summary>
+    public static string BuildGenerateContentBody(string prompt)
+    {
+        var body = new JsonObject
+        {
+            ["contents"] = new JsonArray(
+                new JsonObject
+                {
+                    ["parts"] = new JsonArray(new JsonObject { ["text"] = prompt })
+                })
+        };
+        return body.ToJsonString();
+    }
+
     public static string? ParseGenerateContentText(string json)
     {
         try

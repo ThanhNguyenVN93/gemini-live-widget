@@ -153,7 +153,17 @@ public static class LocalizationService
         ["TrayPomodoro"] = "Start 25m Focus Timer",
         ["PomodoroDone"] = "25-minute focus session complete! Take a short break or summarize your progress.",
         ["BtnSideBySide"] = "2-Col",
-        ["RewritingText"] = "Rewriting..."
+        ["RewritingText"] = "Rewriting...",
+        ["LblQuickActionHotkey"] = "Quick Action Hotkey",
+        ["LblQuickNoteHotkey"] = "Quick Note Hotkey",
+        ["BtnTestMic"] = "Test Mic",
+        ["BtnTestSpeaker"] = "Test Speaker",
+        ["QaTranslate"] = "Translate VI/EN",
+        ["QaExplain"] = "Explain briefly",
+        ["QaFindBugs"] = "Find bugs",
+        ["QaSummarize"] = "3-bullet summary",
+        ["QuickNoteSaved"] = "Quick note saved.",
+        ["RegionWatchActive"] = "Watching selected region"
     };
 
     private static readonly Dictionary<string, string> Vi = new(StringComparer.Ordinal)
@@ -304,7 +314,17 @@ public static class LocalizationService
         ["TrayPomodoro"] = "Bắt đầu tập trung 25 phút",
         ["PomodoroDone"] = "Đã hết phiên tập trung 25 phút! Hãy nghỉ ngơi hoặc tóm tắt nhanh việc vừa làm.",
         ["BtnSideBySide"] = "2 Cột",
-        ["RewritingText"] = "Đang viết lại..."
+        ["RewritingText"] = "Đang viết lại...",
+        ["LblQuickActionHotkey"] = "Phím tắt Menu nhanh",
+        ["LblQuickNoteHotkey"] = "Phím tắt Ghi chú nhanh",
+        ["BtnTestMic"] = "Thử Mic",
+        ["BtnTestSpeaker"] = "Thử Loa",
+        ["QaTranslate"] = "Dịch Anh/Việt",
+        ["QaExplain"] = "Giải thích ngắn",
+        ["QaFindBugs"] = "Tìm bug code",
+        ["QaSummarize"] = "Tóm tắt 3 ý",
+        ["QuickNoteSaved"] = "Đã lưu ghi chú nhanh.",
+        ["RegionWatchActive"] = "Đang theo dõi vùng chọn"
     };
 
     public static string CurrentLanguage { get; set; } = "vi";

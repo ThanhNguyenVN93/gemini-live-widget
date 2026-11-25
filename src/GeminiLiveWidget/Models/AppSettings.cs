@@ -61,4 +61,12 @@ public sealed class AppSettings
     public bool EnableAcrylicBlur { get; set; } = true;
     public double PlaybackSpeed { get; set; } = 1.0;
     public string RewriteHotkey { get; set; } = "Alt+R";
+
+    public double? TranscriptLeft { get; set; }
+    public double? TranscriptTop { get; set; }
+    public double? TranscriptWidth { get; set; }
+    public double? TranscriptHeight { get; set; }
+    public bool TranscriptSideBySide { get; set; }
+    public string QuickActionHotkey { get; set; } = "Alt+A";
+    public string QuickNoteHotkey { get; set; } = "Alt+N";
 }
