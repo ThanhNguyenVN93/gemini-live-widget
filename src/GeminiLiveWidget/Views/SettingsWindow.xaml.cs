@@ -279,7 +279,7 @@ public partial class SettingsWindow : Window
     private void PopulateOptions()
     {
         ModelBox.Items.Add(DefaultModel);
-        ModelBox.Items.Add("models/gemini-2.0-flash-live-001");
+        ModelBox.Items.Add("models/gemini-2.5-flash-native-audio-preview-09-2025");
 
         foreach (var voice in new[] { "Aoede", "Kore", "Puck", "Charon", "Fenrir", "Leda", "Orus", "Zephyr" })
         {

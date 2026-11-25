@@ -172,13 +172,15 @@ public static class GeminiLiveProtocol
                         }
                     }
                 },
-                systemInstruction = new
-                {
-                    parts = new[]
+                systemInstruction = string.IsNullOrWhiteSpace(systemInstruction)
+                    ? null
+                    : new
                     {
-                        new { text = systemInstruction }
-                    }
-                },
+                        parts = new[]
+                        {
+                            new { text = systemInstruction }
+                        }
+                    },
                 inputAudioTranscription = new { },
                 outputAudioTranscription = new { },
                 contextWindowCompression = new { slidingWindow = new { } },
