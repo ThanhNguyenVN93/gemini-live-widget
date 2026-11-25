@@ -30,7 +30,8 @@ dotnet publish src/GeminiLiveWidget/GeminiLiveWidget.csproj `
     -o $OutDir
 
 if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
-Compress-Archive -Path "$OutDir/*" -DestinationPath $ZipPath
+$FilesToZip = (Get-ChildItem -Path $OutDir -Exclude "*.old.*.exe").FullName
+Compress-Archive -Path $FilesToZip -DestinationPath $ZipPath
 
 $hash = (Get-FileHash $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 "$hash  GeminiLiveWidget-v$Version-win-x64.zip" | Set-Content -Path "artifacts/SHA256SUMS.txt" -Encoding ASCII

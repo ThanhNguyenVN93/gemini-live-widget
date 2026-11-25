@@ -1444,7 +1444,7 @@ public partial class FloatingWidgetWindow : Window
     private void RefreshTooltips()
     {
         MicButton.ToolTip = LocalizationService.Get("TipMic");
-        MuteButton.ToolTip = LocalizationService.Get("Muted");
+        UpdateMuteVisual();
         ScreenButton.ToolTip = LocalizationService.Get("TipScreen");
         SnipButton.ToolTip = LocalizationService.Get("TipSnip");
         LiveVisionButton.ToolTip = LocalizationService.Get(_watchRegion.HasValue ? "RegionWatchActive" : "TipLiveVision");
@@ -1546,15 +1546,18 @@ public partial class FloatingWidgetWindow : Window
     {
         _audioService.IsMuted = !_audioService.IsMuted;
         UpdateMuteVisual();
-        if (_liveClient.IsConnected)
-        {
-            StatusText.Text = _audioService.IsMuted
-                ? LocalizationService.Get("Muted")
-                : LocalizationService.Get("StateListening");
-        }
+        StatusText.Text = _audioService.IsMuted
+            ? LocalizationService.Get("Muted")
+            : (_liveClient.IsConnected ? LocalizationService.Get("StateListening") : LocalizationService.Get("StateIdle"));
     }
 
-    private void UpdateMuteVisual() => MuteButton.Opacity = _audioService.IsMuted ? 1.0 : 0.55;
+    private void UpdateMuteVisual()
+    {
+        var muted = _audioService.IsMuted;
+        MuteButton.Content = muted ? "🔇" : "🔊";
+        MuteButton.Opacity = muted ? 1.0 : 0.75;
+        MuteButton.ToolTip = LocalizationService.Get(muted ? "TipMuteMuted" : "TipMuteActive");
+    }
 
     private byte[] CaptureCurrentJpeg(int maxWidth = 1280, long quality = 78L) =>
         _settings.CaptureActiveWindowOnly

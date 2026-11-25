@@ -202,7 +202,9 @@ public static class LocalizationService
         ["UsageDashboardEmpty"] = "No usage recorded yet.",
         ["WavPickTitle"] = "No matching WAV found — pick a recording",
         ["MinutesSaved"] = "Meeting minutes saved: {0}",
-        ["ClipboardHistoryEmpty"] = "No recent clipboard items."
+        ["ClipboardHistoryEmpty"] = "No recent clipboard items.",
+        ["TipMuteActive"] = "Mic active — Click to mute (Alt+M)",
+        ["TipMuteMuted"] = "Mic muted — Click to unmute (Alt+M)"
     };
 
     private static readonly Dictionary<string, string> Vi = new(StringComparer.Ordinal)
@@ -402,7 +404,9 @@ public static class LocalizationService
         ["UsageDashboardEmpty"] = "Chưa có dữ liệu sử dụng.",
         ["WavPickTitle"] = "Không tìm thấy file WAV khớp — hãy chọn file ghi âm",
         ["MinutesSaved"] = "Đã lưu biên bản: {0}",
-        ["ClipboardHistoryEmpty"] = "Chưa có mục Clipboard gần đây."
+        ["ClipboardHistoryEmpty"] = "Chưa có mục Clipboard gần đây.",
+        ["TipMuteActive"] = "Mic đang bật — Bấm để tắt mic (Alt+M)",
+        ["TipMuteMuted"] = "Đã tắt mic — Bấm để bật lại (Alt+M)"
     };
 
     public static string CurrentLanguage { get; set; } = "vi";
