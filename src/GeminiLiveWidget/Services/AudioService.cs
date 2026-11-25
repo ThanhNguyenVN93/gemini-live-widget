@@ -10,7 +10,7 @@ namespace GeminiLiveWidget.Services;
 public sealed class AudioService : IDisposable
 {
     private const int TargetSampleRate = 16000;
-    private const long SilenceGateHangoverMs = 300;
+    private const long SilenceGateHangoverMs = 1200;
 
     private static readonly WaveFormat MicFormat = new(TargetSampleRate, 16, 1);
 
@@ -137,8 +137,7 @@ public sealed class AudioService : IDisposable
             if (!IsSupportedLoopbackFormat(format))
             {
                 Debug.WriteLine($"[AudioService] Unsupported loopback format: {format}");
-                StopRecording();
-        StopLoopback();
+                StopLoopback();
                 return;
             }
 
@@ -158,8 +157,7 @@ public sealed class AudioService : IDisposable
         catch (Exception ex)
         {
             Debug.WriteLine($"[AudioService] System audio loopback unavailable: {ex.Message}");
-            StopRecording();
-        StopLoopback();
+            StopLoopback();
         }
     }
 

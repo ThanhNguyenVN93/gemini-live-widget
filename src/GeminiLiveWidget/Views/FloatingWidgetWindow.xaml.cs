@@ -262,6 +262,11 @@ public partial class FloatingWidgetWindow : Window
                 _audioService.IsMuted = !_pttHeld;
                 UpdateMuteVisual();
             }
+            else
+            {
+                _audioService.IsMuted = false;
+                UpdateMuteVisual();
+            }
 
             SoundCueService.PlayCue(CueType.Connected, _settings.EnableSoundCues);
             DiagnosticsService.Log("Live", $"Connected ({_settings.Model}, {_settings.Voice})");
@@ -756,22 +761,22 @@ public partial class FloatingWidgetWindow : Window
         var sb = new System.Text.StringBuilder(Expand(_settings.SystemInstruction ?? string.Empty));
         if (_settings.EnableContextPersona && !string.IsNullOrWhiteSpace(activeProc))
         {
-            sb.Append($"\n[Active App: {activeProc}]");
+            sb.Append($"\n(Ứng dụng đang mở trên màn hình: {activeProc})");
         }
         if (!string.IsNullOrWhiteSpace(_settings.PinnedContext))
         {
-            sb.Append($"\n[Pinned Context]\n{Expand(_settings.PinnedContext.Trim())}");
+            sb.Append($"\n[Ngữ cảnh ghim]\n{Expand(_settings.PinnedContext.Trim())}");
         }
         if (!string.IsNullOrWhiteSpace(_settings.CustomVocabulary))
         {
-            sb.Append($"\n[Vocabulary / Terms: {_settings.CustomVocabulary.Trim()}]");
+            sb.Append($"\n[Từ vựng / Tên riêng: {_settings.CustomVocabulary.Trim()}]");
         }
         if (!string.IsNullOrWhiteSpace(_settings.KnowledgeBaseFolder))
         {
             var kb = KnowledgeBaseService.BuildContextSnippet(_settings.KnowledgeBaseFolder);
             if (!string.IsNullOrWhiteSpace(kb))
             {
-                sb.Append($"\n[Local Knowledge Base]\n{kb}");
+                sb.Append($"\n[Tài liệu tham khảo]\n{kb}");
             }
         }
         return sb.ToString().Trim();
