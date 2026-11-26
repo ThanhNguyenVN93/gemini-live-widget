@@ -87,9 +87,11 @@ public sealed class VolumeDuckingService : IDisposable
                 var sessions = device.AudioSessionManager.Sessions;
                 for (var i = 0; i < sessions.Count; i++)
                 {
+                    AudioSessionControl? session = null;
+                    var kept = false;
                     try
                     {
-                        var session = sessions[i];
+                        session = sessions[i];
                         if (session.GetProcessID == ownPid || session.IsSystemSoundsSession)
                         {
                             continue;
@@ -103,11 +105,19 @@ public sealed class VolumeDuckingService : IDisposable
 
                         var original = session.SimpleAudioVolume.Volume;
                         _ducked[key] = (session, original);
+                        kept = true;
                         fades.Add((session, original, Math.Min(original, targetVolume)));
                     }
                     catch (Exception ex)
                     {
                         Debug.WriteLine($"[VolumeDucking] Skipped session: {ex.Message}");
+                    }
+                    finally
+                    {
+                        if (!kept && session is not null)
+                        {
+                            try { session.Dispose(); } catch { }
+                        }
                     }
                 }
             }

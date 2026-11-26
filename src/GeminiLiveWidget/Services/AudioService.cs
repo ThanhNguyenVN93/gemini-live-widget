@@ -38,6 +38,7 @@ public sealed class AudioService : IDisposable
     private const int BargeInRequiredChunks = 4;
     private long _lastPlaybackActiveTick = long.MinValue / 2;
     private int _bargeInChunkCount;
+    private byte[] _silenceScratch = [];
 
     // 2-way WAV recording state.
     private readonly object _recordLock = new();
@@ -46,7 +47,16 @@ public sealed class AudioService : IDisposable
 
     public bool IsRecording => _wavWriter is not null;
     public string? CurrentRecordingPath => _recordingPath;
-    public double PlaybackSpeed { get; set; } = 1.0;
+
+    private double _playbackSpeed = 1.0;
+
+    public double PlaybackSpeed
+    {
+        get => Volatile.Read(ref _playbackSpeed);
+        set => Volatile.Write(ref _playbackSpeed, Math.Clamp(value, 0.75, 2.0));
+    }
+
+    private int _speakerDownsampleCounter;
 
     private volatile bool _suppressPlayback;
 
@@ -99,9 +109,12 @@ public sealed class AudioService : IDisposable
             StartLoopback();
         }
 
+        var safeInputIdx = (inputDeviceIndex >= -1 && inputDeviceIndex < WaveInEvent.DeviceCount)
+            ? inputDeviceIndex
+            : -1;
         _waveIn = new WaveInEvent
         {
-            DeviceNumber = inputDeviceIndex,
+            DeviceNumber = safeInputIdx,
             WaveFormat = MicFormat,
             BufferMilliseconds = 32
         };
@@ -125,9 +138,12 @@ public sealed class AudioService : IDisposable
             DiscardOnBufferOverflow = true
         };
 
+        var safeOutputIdx = (outputDeviceIndex >= -1 && outputDeviceIndex < WaveOut.DeviceCount)
+            ? outputDeviceIndex
+            : -1;
         _waveOut = new WaveOutEvent
         {
-            DeviceNumber = outputDeviceIndex,
+            DeviceNumber = safeOutputIdx,
             DesiredLatency = 80
         };
         _waveOut.Init(_playBuffer);
@@ -266,6 +282,7 @@ public sealed class AudioService : IDisposable
         var path = System.IO.Path.Combine(dir, $"session_{DateTime.Now:yyyy-MM-dd_HHmmss}.wav");
         lock (_recordLock)
         {
+            _speakerDownsampleCounter = 0;
             _wavWriter = new WaveFileWriter(path, MicFormat);
             _recordingPath = path;
         }
@@ -300,22 +317,26 @@ public sealed class AudioService : IDisposable
     private void WriteSpeakerToRecording(byte[] pcm24k)
     {
         if (_wavWriter is null || pcm24k.Length < 4) return;
-        // Downsample 24kHz -> 16kHz (ratio 3:2) so both sides share 16kHz WAV format
+        // Downsample 24kHz -> 16kHz (ratio 3:2) carrying sample index across chunks to avoid boundary pops
         var sampleCount = pcm24k.Length / 2;
-        var outBytes = new List<byte>((sampleCount * 2 / 3 + 2) * 2);
+        var maxOutBytes = (sampleCount * 2 / 3 + 2) * 2;
+        var outBytes = new byte[maxOutBytes];
+        var outLen = 0;
         for (var i = 0; i < sampleCount; i++)
         {
-            if (i % 3 == 2) continue; // drop 1 of every 3 samples (24k -> 16k)
+            var step = _speakerDownsampleCounter;
+            _speakerDownsampleCounter = (step + 1) % 3;
+            if (step == 2) continue; // drop 1 of every 3 samples (24k -> 16k)
             var idx = i * 2;
-            outBytes.Add(pcm24k[idx]);
-            outBytes.Add(pcm24k[idx + 1]);
+            outBytes[outLen++] = pcm24k[idx];
+            outBytes[outLen++] = pcm24k[idx + 1];
         }
 
-        if (outBytes.Count > 0)
+        if (outLen > 0)
         {
             lock (_recordLock)
             {
-                _wavWriter?.Write(outBytes.ToArray(), 0, outBytes.Count);
+                _wavWriter?.Write(outBytes, 0, outLen);
             }
         }
     }
@@ -364,8 +385,16 @@ public sealed class AudioService : IDisposable
             if (_bargeInChunkCount < BargeInRequiredChunks)
             {
                 MicLevelChanged?.Invoke(0f);
-                var silence = new byte[length];
-                MicDataAvailable?.Invoke(silence, length);
+                if (_silenceScratch.Length < length)
+                {
+                    _silenceScratch = new byte[length];
+                }
+                else
+                {
+                    Array.Clear(_silenceScratch, 0, length);
+                }
+
+                MicDataAvailable?.Invoke(_silenceScratch, length);
                 return;
             }
         }
@@ -481,7 +510,9 @@ public sealed class AudioService : IDisposable
         }
 
         var step = (double)format.SampleRate / TargetSampleRate;
-        var output = new List<byte>((int)(frames / step + 2) * 2);
+        var maxOutBytes = (int)(frames / step + 2) * 2;
+        var output = new byte[maxOutBytes];
+        var outLen = 0;
         var pos = _loopbackPhase;
         while (pos < frames - 1)
         {
@@ -491,14 +522,14 @@ public sealed class AudioService : IDisposable
             var s1 = mono[i0 + 1];
             var v = Math.Clamp(s0 + (s1 - s0) * frac, -1f, 1f);
             var sample = (short)(v * short.MaxValue);
-            output.Add((byte)(sample & 0xFF));
-            output.Add((byte)((sample >> 8) & 0xFF));
+            output[outLen++] = (byte)(sample & 0xFF);
+            output[outLen++] = (byte)((sample >> 8) & 0xFF);
             pos += step;
         }
 
         _loopbackPhase = pos - frames;
         _loopbackLastSample = mono[frames - 1];
-        return output.ToArray();
+        return outLen == output.Length ? output : output.AsSpan(0, outLen).ToArray();
     }
 
     public static float ComputeRmsLevel(byte[] pcm16Bytes, int length)

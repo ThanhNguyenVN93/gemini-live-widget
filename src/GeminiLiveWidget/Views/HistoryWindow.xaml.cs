@@ -17,6 +17,7 @@ public partial class HistoryWindow : Window
 
     private readonly HistoryService _historyService;
     private readonly List<string> _allFiles = new();
+    private readonly Dictionary<string, string> _bodyCache = new(StringComparer.OrdinalIgnoreCase);
 
     private NAudio.Wave.WaveOutEvent? _wavOutput;
     private NAudio.Wave.AudioFileReader? _wavReader;
@@ -38,8 +39,28 @@ public partial class HistoryWindow : Window
     private void LoadFiles()
     {
         _allFiles.Clear();
+        _bodyCache.Clear();
         _allFiles.AddRange(_historyService.ListRecentFiles(100));
         ApplyFilter();
+    }
+
+    private string ReadCachedBody(string path)
+    {
+        if (_bodyCache.TryGetValue(path, out var cached))
+        {
+            return cached;
+        }
+
+        try
+        {
+            var text = File.ReadAllText(path, Encoding.UTF8);
+            _bodyCache[path] = text;
+            return text;
+        }
+        catch
+        {
+            return string.Empty;
+        }
     }
 
     private void ApplyFilter()
@@ -53,16 +74,7 @@ public partial class HistoryWindow : Window
             if (!string.IsNullOrEmpty(query))
             {
                 var matchesName = name.Contains(query, StringComparison.OrdinalIgnoreCase);
-                var matchesBody = false;
-                if (!matchesName)
-                {
-                    try
-                    {
-                        var text = File.ReadAllText(path, Encoding.UTF8);
-                        matchesBody = text.Contains(query, StringComparison.OrdinalIgnoreCase);
-                    }
-                    catch { }
-                }
+                var matchesBody = !matchesName && ReadCachedBody(path).Contains(query, StringComparison.OrdinalIgnoreCase);
 
                 if (!matchesName && !matchesBody)
                 {
@@ -92,14 +104,7 @@ public partial class HistoryWindow : Window
     {
         if (SelectedHistoryPath is { } path && File.Exists(path))
         {
-            try
-            {
-                PreviewBox.Text = File.ReadAllText(path, Encoding.UTF8);
-            }
-            catch
-            {
-                PreviewBox.Text = string.Empty;
-            }
+            PreviewBox.Text = ReadCachedBody(path);
         }
     }
 

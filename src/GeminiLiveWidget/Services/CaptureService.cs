@@ -75,25 +75,60 @@ public static class CaptureService
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyWindow(IntPtr hWnd);
 
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(Point pt, uint dwFlags);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    private static double GetPrimaryScaleFactor()
+    {
+        try
+        {
+            var hMon = MonitorFromPoint(new Point(0, 0), 1); // MONITOR_DEFAULTTOPRIMARY = 1
+            if (hMon != IntPtr.Zero && GetDpiForMonitor(hMon, 0, out var dpiX, out _) == 0 && dpiX > 0)
+            {
+                return dpiX / 96.0;
+            }
+        }
+        catch { }
+        return 1.0;
+    }
+
     /// <summary>
-    /// Ensures a saved window coordinate lies within at least one active monitor's working area.
+    /// Ensures a saved window coordinate (in WPF DIPs) lies within at least one active monitor's working area.
     /// </summary>
     public static (double Left, double Top) EnsureVisibleOnAnyScreen(double? savedLeft, double? savedTop, double width, double height)
     {
-        if (savedLeft.HasValue && savedTop.HasValue)
+        var scale = GetPrimaryScaleFactor();
+        if (savedLeft.HasValue && savedTop.HasValue && !double.IsNaN(savedLeft.Value) && !double.IsNaN(savedTop.Value))
         {
-            var rect = new Rectangle((int)savedLeft.Value, (int)savedTop.Value, (int)Math.Max(40, width), (int)Math.Max(40, height));
+            var physRect = new Rectangle(
+                (int)Math.Round(savedLeft.Value * scale),
+                (int)Math.Round(savedTop.Value * scale),
+                (int)Math.Max(40, width * scale),
+                (int)Math.Max(40, height * scale));
+            var rawRect = new Rectangle((int)savedLeft.Value, (int)savedTop.Value, (int)Math.Max(40, width), (int)Math.Max(40, height));
             foreach (var screen in Screen.AllScreens)
             {
-                if (screen.WorkingArea.IntersectsWith(rect))
+                if (screen.WorkingArea.IntersectsWith(physRect) || screen.WorkingArea.IntersectsWith(rawRect))
                 {
                     return (savedLeft.Value, savedTop.Value);
                 }
             }
         }
 
+        var workArea = System.Windows.SystemParameters.WorkArea;
+        if (workArea.Width > 0 && workArea.Height > 0)
+        {
+            return (workArea.Left + (workArea.Width - width) / 2.0, workArea.Top + 18);
+        }
+
         var primary = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720);
-        return (primary.Left + (primary.Width - width) / 2.0, primary.Top + 18);
+        return (primary.Left / scale + (primary.Width / scale - width) / 2.0, primary.Top / scale + 18);
     }
 
     /// <summary>Captures a single frame from the default webcam (if available) as JPEG bytes.</summary>
@@ -235,12 +270,13 @@ public static class CaptureService
     }
 
     /// <summary>
-    /// Loads an image file (png/jpg/bmp/...) and re-encodes it as a resized JPEG
+    ///Loads an image file (png/jpg/bmp/...) without locking the file on disk and re-encodes it as a resized JPEG
     /// (transparent areas are flattened onto white). Throws if the image can't be decoded.
     /// </summary>
     public static byte[] LoadImageFileAsJpeg(string path, int maxWidth = 1280, long quality = 80L)
     {
-        using var source = Image.FromFile(path);
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var source = Image.FromStream(fs);
         using var flat = new Bitmap(source.Width, source.Height, PixelFormat.Format24bppRgb);
         using (var g = Graphics.FromImage(flat))
         {

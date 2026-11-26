@@ -18,11 +18,20 @@ public static class DictationService
         public InputUnion Data;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HardwareInput
+    {
+        public uint UMsg;
+        public ushort WParamL;
+        public ushort WParamH;
+    }
+
     [StructLayout(LayoutKind.Explicit)]
     private struct InputUnion
     {
         [FieldOffset(0)] public KeyboardInput Ki;
         [FieldOffset(0)] public MouseInput Mi;
+        [FieldOffset(0)] public HardwareInput Hi;
     }
 
     [StructLayout(LayoutKind.Sequential)]

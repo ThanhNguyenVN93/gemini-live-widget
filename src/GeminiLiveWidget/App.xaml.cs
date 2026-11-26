@@ -97,27 +97,27 @@ public partial class App : System.Windows.Application
 
         _widgetWindow.SettingsRequested += OpenSettings;
 
-        _trayService.ShowHideRequested += () => Dispatcher.Invoke(() => _widgetWindow.ToggleVisibility());
-        _trayService.StartStopLiveRequested += () => Dispatcher.Invoke(() => _widgetWindow.ToggleLiveSessionAsync());
-        _trayService.PersonaSelected += prompt => Dispatcher.Invoke(() =>
+        _trayService.ShowHideRequested += () => Dispatcher.BeginInvoke(() => _widgetWindow.ToggleVisibility());
+        _trayService.StartStopLiveRequested += () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.ToggleLiveSessionAsync());
+        _trayService.PersonaSelected += prompt => Dispatcher.BeginInvoke(() =>
         {
             _settings.SystemInstruction = prompt;
             _settingsStore.Save(_settings);
             _widgetWindow.ApplySettings(_settings);
         });
-        _trayService.HistoryRequested += () => Dispatcher.Invoke(() => _widgetWindow.OpenHistory());
-        _trayService.PomodoroRequested += () => Dispatcher.Invoke(() => _widgetWindow.StartPomodoro(25));
-        _trayService.SettingsRequested += () => Dispatcher.Invoke(OpenSettings);
+        _trayService.HistoryRequested += () => Dispatcher.BeginInvoke(() => _widgetWindow.OpenHistory());
+        _trayService.PomodoroRequested += () => Dispatcher.BeginInvoke(() => _widgetWindow.StartPomodoro(25));
+        _trayService.SettingsRequested += () => Dispatcher.BeginInvoke(OpenSettings);
         _usageTracker.UsageUpdated += stats => Dispatcher.BeginInvoke(() => _trayService?.UpdateUsageTooltip(stats));
-        _trayService.CheckUpdatesRequested += () => Dispatcher.Invoke(() => _widgetWindow.CheckForUpdatesAsync());
-        _trayService.StartupToggled += enabled => Dispatcher.Invoke(() =>
+        _trayService.CheckUpdatesRequested += () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.CheckForUpdatesAsync());
+        _trayService.StartupToggled += enabled => Dispatcher.BeginInvoke(() =>
         {
             _settings.StartWithWindows = enabled;
             TrayService.ApplyStartWithWindows(enabled);
             _settingsStore.Save(_settings);
         });
         _trayService.SyncQuickToggles(_settings);
-        _trayService.QuickToggleChanged += (setting, enabled) => Dispatcher.Invoke(() =>
+        _trayService.QuickToggleChanged += (setting, enabled) => Dispatcher.BeginInvoke(() =>
         {
             if (!TrayService.TrySetQuickToggle(_settings, setting, enabled))
             {
@@ -127,7 +127,7 @@ public partial class App : System.Windows.Application
             _settingsStore.Save(_settings);
             _widgetWindow.ApplySettings(_settings);
         });
-        _trayService.MacroSelected += macro => Dispatcher.Invoke(() =>
+        _trayService.MacroSelected += macro => Dispatcher.BeginInvoke(() =>
         {
             _widgetWindow.ApplyMacro(macro);
             _trayService.SyncQuickToggles(_settings);
@@ -185,23 +185,23 @@ public partial class App : System.Windows.Application
 
         _hotkeyService.RegisterAll(
             _settings.ToggleHotkey,
-            () => Dispatcher.Invoke(() => _widgetWindow.HandleToggleHotkeyAsync()),
+            () => Dispatcher.BeginInvoke(() => _widgetWindow.HandleToggleHotkeyAsync()),
             _settings.MuteHotkey,
-            () => Dispatcher.Invoke(() => _widgetWindow.ToggleMute()),
+            () => Dispatcher.BeginInvoke(() => _widgetWindow.ToggleMute()),
             _settings.ScreenCaptureHotkey,
-            () => Dispatcher.Invoke(() => _widgetWindow.CaptureAndSendScreenAsync()),
+            () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.CaptureAndSendScreenAsync()),
             _settings.QuickAskHotkey,
-            () => Dispatcher.Invoke(() => _widgetWindow.QuickAskSelectedTextAsync()),
+            () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.QuickAskSelectedTextAsync()),
             _settings.RewriteHotkey,
-            () => Dispatcher.Invoke(() => _widgetWindow.SmartRewriteSelectedTextAsync()),
+            () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.SmartRewriteSelectedTextAsync()),
             _settings.QuickActionHotkey,
-            () => Dispatcher.Invoke(() => _widgetWindow.OpenQuickActionAtCursorAsync()),
+            () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.OpenQuickActionAtCursorAsync()),
             _settings.QuickNoteHotkey,
-            () => Dispatcher.Invoke(() => _widgetWindow.StartQuickNoteAsync()),
+            () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.StartQuickNoteAsync()),
             _settings.OcrHotkey,
-            () => Dispatcher.Invoke(() => _widgetWindow.CaptureAndOcrRegionAsync()),
+            () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.CaptureAndOcrRegionAsync()),
             _settings.TranslateHotkey,
-            () => Dispatcher.Invoke(() => _widgetWindow.TranslateClipboardAsync()));
+            () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.TranslateClipboardAsync()));
     }
 
     private void OpenSettings()
@@ -229,15 +229,18 @@ public partial class App : System.Windows.Application
 
     private void ExitApplication()
     {
-        _wakeupCts?.Cancel();
+        try { _wakeupCts?.Cancel(); } catch { }
+        try { _widgetWindow?.Close(); } catch { }
+        try { _settingsWindow?.Close(); } catch { }
         _showEvent?.Dispose();
         _hotkeyService?.Dispose();
         _usageTracker?.Flush();
         _audioService?.Dispose();
         _liveClient?.Dispose();
         _trayService?.Dispose();
-        _singleInstanceMutex?.ReleaseMutex();
+        try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
         _singleInstanceMutex?.Dispose();
+        _wakeupCts?.Dispose();
         Shutdown();
     }
 

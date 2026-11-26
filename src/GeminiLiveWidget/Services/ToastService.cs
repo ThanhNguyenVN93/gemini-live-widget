@@ -27,7 +27,7 @@ public static class ToastService
         try
         {
             // Stack above toasts that are still visible so they don't overlap.
-            var offset = OpenToasts.Sum(t => t.ActualHeight + StackSpacing);
+            var offset = OpenToasts.Sum(t => (t.ActualHeight > 0 ? t.ActualHeight : 76) + StackSpacing);
             var toast = new ToastWindow(title, message, durationMs, offset);
             toast.Closed += (_, _) => OpenToasts.Remove(toast);
             OpenToasts.Add(toast);

@@ -238,8 +238,10 @@ public sealed class GeminiLiveClient : IDisposable
     {
         var cts = _cts;
         var ws = _ws;
+        var receiveTask = _receiveTask;
         _cts = null;
         _ws = null;
+        _receiveTask = null;
 
         if (cts is not null)
         {
@@ -253,7 +255,7 @@ public sealed class GeminiLiveClient : IDisposable
             {
                 if (ws.State == WebSocketState.Open)
                 {
-                    using var closeCts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                    using var closeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
                     await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Done", closeCts.Token)
                         .ConfigureAwait(false);
                 }
@@ -268,18 +270,16 @@ public sealed class GeminiLiveClient : IDisposable
             }
         }
 
-        if (_receiveTask is not null)
+        if (receiveTask is not null)
         {
-            try { await _receiveTask.ConfigureAwait(false); } catch { }
-            _receiveTask = null;
+            try { await receiveTask.ConfigureAwait(false); } catch { }
         }
     }
 
     public void Dispose()
     {
-        _cts?.Cancel();
-        _ws?.Dispose();
-        _cts?.Dispose();
-        _sendLock.Dispose();
+        try { _cts?.Cancel(); } catch { }
+        try { _ws?.Dispose(); } catch { }
+        try { _cts?.Dispose(); } catch { }
     }
 }

@@ -13,6 +13,10 @@ public sealed class TrayService : IDisposable
     private const string RunRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string AppRegistryName = "GeminiLiveWidget";
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
     private readonly NotifyIcon _notifyIcon;
     private readonly ToolStripMenuItem _showHideItem;
     private readonly ToolStripMenuItem _startStopItem;
@@ -279,7 +283,16 @@ public sealed class TrayService : IDisposable
         g.DrawArc(micPen, 10, 12, 12, 10, 0, 180);
         g.DrawLine(micPen, 16, 22, 16, 25);
 
-        return Icon.FromHandle(bmp.GetHicon());
+        var hIcon = bmp.GetHicon();
+        try
+        {
+            using var temp = Icon.FromHandle(hIcon);
+            return (Icon)temp.Clone();
+        }
+        finally
+        {
+            DestroyIcon(hIcon);
+        }
     }
 
     public void Dispose()

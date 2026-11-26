@@ -958,8 +958,8 @@ internal static class Program
           "draft": false,
           "prerelease": false,
           "assets": [
-            { "name": "GeminiLiveWidget-v1.2.0-win-x64.zip", "browser_download_url": "https://github.com/kiemt/gemini-live-widget/releases/download/v1.2.0/GeminiLiveWidget-v1.2.0-win-x64.zip" },
-            { "name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/kiemt/gemini-live-widget/releases/download/v1.2.0/SHA256SUMS.txt" }
+            { "name": "GeminiLiveWidget-v1.2.0-win-x64.zip", "browser_download_url": "https://github.com/ThanhNguyenVN93/gemini-live-widget/releases/download/v1.2.0/GeminiLiveWidget-v1.2.0-win-x64.zip" },
+            { "name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/ThanhNguyenVN93/gemini-live-widget/releases/download/v1.2.0/SHA256SUMS.txt" }
           ]
         }
         """;

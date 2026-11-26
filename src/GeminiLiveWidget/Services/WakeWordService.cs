@@ -24,9 +24,12 @@ public sealed class WakeWordService : IDisposable
 
         try
         {
+            var safeInputIdx = (inputDeviceIndex >= -1 && inputDeviceIndex < WaveInEvent.DeviceCount)
+                ? inputDeviceIndex
+                : -1;
             _waveIn = new WaveInEvent
             {
-                DeviceNumber = inputDeviceIndex,
+                DeviceNumber = safeInputIdx,
                 WaveFormat = new WaveFormat(16000, 16, 1),
                 BufferMilliseconds = 50
             };

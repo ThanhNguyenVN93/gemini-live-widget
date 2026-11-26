@@ -30,6 +30,10 @@ public static class CallDetectorService
                         return true;
                     }
                 }
+                catch
+                {
+                    // Process may have exited between GetProcesses() and ProcessName access
+                }
                 finally
                 {
                     proc.Dispose();

@@ -154,6 +154,12 @@ public partial class TranscriptWindow : Window
         {
             last.Text.Append(text);
             LogTextBox.AppendText(text);
+            if (IsSideBySide)
+            {
+                var colBox = isUser ? UserColBox : GeminiColBox;
+                colBox.AppendText(text);
+                colBox.ScrollToEnd();
+            }
         }
         else
         {
@@ -163,6 +169,7 @@ public partial class TranscriptWindow : Window
                 return;
             }
 
+            // Close any previous trailing empty line and start a fresh paragraph cleanly.
             var paragraph = new Paragraph(isUser);
             paragraph.Text.Append(trimmed);
             _paragraphs.Add(paragraph);
@@ -170,10 +177,17 @@ public partial class TranscriptWindow : Window
 
             var prefix = _paragraphs.Count > 1 ? Environment.NewLine + Environment.NewLine : string.Empty;
             LogTextBox.AppendText(prefix + FormatParagraph(paragraph));
+            if (IsSideBySide)
+            {
+                var colBox = isUser ? UserColBox : GeminiColBox;
+                var colPrefix = colBox.Text.Length > 0 ? "\n\n" : string.Empty;
+                colBox.AppendText(colPrefix + trimmed);
+                colBox.ScrollToEnd();
+            }
         }
 
         UpdateEmptyState();
-        RefreshColumns();
+        LogTextBox.ScrollToEnd();
         LogScroll.ScrollToEnd();
     }
 
@@ -186,16 +200,27 @@ public partial class TranscriptWindow : Window
     /// </summary>
     public void AddBookmark()
     {
+        var text = FormatBookmark(DateTime.Now);
         var paragraph = new Paragraph(isUser: false, isBookmark: true);
-        paragraph.Text.Append(FormatBookmark(DateTime.Now));
+        paragraph.Text.Append(text);
         _paragraphs.Add(paragraph);
         _paragraphOpen = false;
 
         var prefix = _paragraphs.Count > 1 ? Environment.NewLine + Environment.NewLine : string.Empty;
         LogTextBox.AppendText(prefix + FormatParagraph(paragraph));
 
+        if (IsSideBySide)
+        {
+            var uPrefix = UserColBox.Text.Length > 0 ? "\n\n" : string.Empty;
+            var gPrefix = GeminiColBox.Text.Length > 0 ? "\n\n" : string.Empty;
+            UserColBox.AppendText(uPrefix + text);
+            GeminiColBox.AppendText(gPrefix + text);
+            UserColBox.ScrollToEnd();
+            GeminiColBox.ScrollToEnd();
+        }
+
         UpdateEmptyState();
-        RefreshColumns();
+        LogTextBox.ScrollToEnd();
         LogScroll.ScrollToEnd();
     }
 

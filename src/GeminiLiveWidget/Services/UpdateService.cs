@@ -12,13 +12,21 @@ namespace GeminiLiveWidget.Services;
 /// </summary>
 public sealed class UpdateService
 {
-    public const string DefaultRepoOwner = "kiemt";
+    public const string DefaultRepoOwner = "ThanhNguyenVN93";
     public const string DefaultRepoName = "gemini-live-widget";
     public const string AllowedAssetPrefix =
         $"https://github.com/{DefaultRepoOwner}/{DefaultRepoName}/releases/download/";
 
     private const long MaxExtractBytes = 150L * 1024 * 1024;
+    private static readonly HttpClient SharedHttp = CreateHttpClient();
     private readonly string _allowedPrefix;
+
+    private static HttpClient CreateHttpClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("GeminiLiveWidget/1.1");
+        return client;
+    }
 
     public UpdateService(string? testAllowedPrefixOverride = null)
     {
@@ -220,10 +228,8 @@ public sealed class UpdateService
 
     public async Task<ReleaseInfo?> CheckLatestAsync(Version currentVersion, CancellationToken token = default)
     {
-        using var http = new HttpClient();
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("GeminiLiveWidget/1.0");
         var apiUrl = $"https://api.github.com/repos/{DefaultRepoOwner}/{DefaultRepoName}/releases/latest";
-        var json = await http.GetStringAsync(apiUrl, token).ConfigureAwait(false);
+        var json = await SharedHttp.GetStringAsync(apiUrl, token).ConfigureAwait(false);
         var release = ParseRelease(json);
         if (release is null || !IsNewer(release.Version, currentVersion))
         {
@@ -231,5 +237,55 @@ public sealed class UpdateService
         }
 
         return release;
+    }
+
+    /// <summary>
+    /// Downloads the release zip and SHA256SUMS.txt, verifies the SHA-256 checksum, extracts the new executable,
+    /// and replaces the current executable in-place before launching the updated version.
+    /// </summary>
+    public async Task<bool> DownloadAndApplyAsync(ReleaseInfo release, CancellationToken token = default)
+    {
+        if (!release.ZipUrl.StartsWith(_allowedPrefix, StringComparison.OrdinalIgnoreCase) ||
+            !release.Sha256Url.StartsWith(_allowedPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Blocked update download from untrusted URL.");
+        }
+
+        var currentExe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(currentExe) || !File.Exists(currentExe))
+        {
+            throw new InvalidOperationException("Cannot determine current executable path.");
+        }
+
+        var stageDir = Path.Combine(Path.GetTempPath(), $"glw-update-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(stageDir);
+        try
+        {
+            var shaContent = await SharedHttp.GetStringAsync(release.Sha256Url, token).ConfigureAwait(false);
+            var expectedHash = ParseSha256(shaContent, release.ZipFileName)
+                ?? throw new InvalidDataException($"SHA-256 entry for {release.ZipFileName} not found in SHA256SUMS.txt.");
+
+            var zipPath = Path.Combine(stageDir, release.ZipFileName);
+            using (var resp = await SharedHttp.GetAsync(release.ZipUrl, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
+            {
+                resp.EnsureSuccessStatusCode();
+                await using var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
+                await resp.Content.CopyToAsync(fs, token).ConfigureAwait(false);
+            }
+
+            if (!VerifySha256(zipPath, expectedHash))
+            {
+                throw new CryptographicException("SHA-256 checksum verification failed for update package.");
+            }
+
+            var extractDir = Path.Combine(stageDir, "extracted");
+            var stagedExe = ExtractExe(zipPath, extractDir, Path.GetFileName(currentExe));
+            ApplyStagedUpdate(stagedExe, currentExe);
+            return true;
+        }
+        finally
+        {
+            try { Directory.Delete(stageDir, recursive: true); } catch { }
+        }
     }
 }

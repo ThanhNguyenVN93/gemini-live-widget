@@ -90,6 +90,33 @@ public partial class FloatingWidgetWindow : Window
 
     /// <summary>~800ms of 16kHz 16-bit silence sent after push-to-talk release so server VAD ends the turn.</summary>
     private static readonly byte[] PushToTalkSilenceTail = new byte[16000 * 2 * 8 / 10];
+    private static readonly int OwnProcessId = Environment.ProcessId;
+    private static readonly double[] WaveScales = [0.45, 0.75, 1.0, 0.75, 0.45];
+
+    private static readonly SolidColorBrush WaveListeningBrush = CreateFrozenBrush("#38BDF8");
+    private static readonly SolidColorBrush WaveSpeakingBrush = CreateFrozenBrush("#34D399");
+    private static readonly SolidColorBrush StateHiddenBrush = CreateFrozenBrush("#475569");
+    private static readonly SolidColorBrush StateIdleBrush = CreateFrozenBrush("#64748B");
+    private static readonly SolidColorBrush StateConnectingBrush = CreateFrozenBrush("#F59E0B");
+    private static readonly SolidColorBrush StateListeningBrush = CreateFrozenBrush("#3B82F6");
+    private static readonly SolidColorBrush StateSpeakingBrush = CreateFrozenBrush("#10B981");
+    private static readonly SolidColorBrush StateErrorBrush = CreateFrozenBrush("#EF4444");
+    private static readonly SolidColorBrush MicActiveBrush = CreateFrozenBrush("#663B82F6");
+    private static readonly SolidColorBrush MicIdleBrush = CreateFrozenBrush("#1FFFFFFF");
+    private static readonly SolidColorBrush MicIdleLightBrush = CreateFrozenBrush("#220F172A");
+
+    private static SolidColorBrush CreateFrozenBrush(string hex)
+    {
+        var brush = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex));
+        brush.Freeze();
+        return brush;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     private WidgetState _state = WidgetState.Idle;
     private float _currentLevel;
@@ -247,11 +274,28 @@ public partial class FloatingWidgetWindow : Window
             _currentLevel = Math.Max(_currentLevel * 0.6f, level);
         };
 
-        _liveClient.SetupCompleted += () => Dispatcher.Invoke(() =>
+        _liveClient.SetupCompleted += () => Dispatcher.BeginInvoke(() =>
         {
+            if (!_liveClient.IsConnected)
+            {
+                return;
+            }
+
             _reconnectAttempts = 0;
             ApplyAudioOptions();
-            _audioService.Start(_settings.InputDeviceIndex, _settings.OutputDeviceIndex, _settings.CaptureSystemAudio);
+            try
+            {
+                _audioService.Start(_settings.InputDeviceIndex, _settings.OutputDeviceIndex, _settings.CaptureSystemAudio);
+            }
+            catch (Exception ex)
+            {
+                _lastError = ex.Message;
+                DiagnosticsService.Log("Audio", $"Failed to start audio device: {ex.Message}");
+                _ = _liveClient.DisconnectAsync();
+                SetState(WidgetState.Error);
+                return;
+            }
+
             if (_quickNoteActive)
             {
                 // Quick notes are always hands-free, regardless of push-to-talk.
@@ -380,7 +424,7 @@ public partial class FloatingWidgetWindow : Window
 
         _liveClient.ToolCallsReceived += calls => _ = HandleToolCallsAsync(calls);
 
-        _liveClient.ErrorOccurred += err => Dispatcher.Invoke(async () =>
+        _liveClient.ErrorOccurred += err => Dispatcher.BeginInvoke(new Action(async () =>
         {
             _lastError = err;
             if (_quickNoteActive)
@@ -409,7 +453,7 @@ public partial class FloatingWidgetWindow : Window
 
             _audioService.Stop();
             SetState(WidgetState.Error);
-        });
+        }));
 
         _liveClient.Disconnected += () => Dispatcher.BeginInvoke(new Action(async () =>
         {
@@ -536,25 +580,22 @@ public partial class FloatingWidgetWindow : Window
 
     private static bool IsOwnProcessForeground()
     {
-        var active = CaptureService.GetActiveProcessName();
-        if (string.IsNullOrEmpty(active))
+        var hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero)
         {
             return false;
         }
 
-        using var self = System.Diagnostics.Process.GetCurrentProcess();
-        return string.Equals(active, self.ProcessName, StringComparison.OrdinalIgnoreCase);
+        _ = GetWindowThreadProcessId(hwnd, out var pid);
+        return pid == (uint)OwnProcessId;
     }
 
     private void UpdateHotCorner()
     {
-        if (System.Windows.Forms.Screen.PrimaryScreen is not { } primary)
-        {
-            _hotCornerTicks = 0;
-            return;
-        }
+        var cursorPos = System.Windows.Forms.Cursor.Position;
+        var screen = System.Windows.Forms.Screen.FromPoint(cursorPos);
 
-        if (!IsInTopRightHotCorner(System.Windows.Forms.Cursor.Position, primary.Bounds, HotCornerSizePx))
+        if (!IsInTopRightHotCorner(cursorPos, screen.Bounds, HotCornerSizePx))
         {
             _hotCornerTicks = 0;
             return;
@@ -569,7 +610,7 @@ public partial class FloatingWidgetWindow : Window
         _hiddenByFullscreen = false;
         Show();
         Activate();
-        SetState(_liveClient.IsConnected ? WidgetState.Listening : WidgetState.Idle);
+        SetState(_liveClient.IsConnected ? (_audioService.HasBufferedPlaybackAudio ? WidgetState.Speaking : WidgetState.Listening) : WidgetState.Idle);
     }
 
     /// <summary>
@@ -624,11 +665,12 @@ public partial class FloatingWidgetWindow : Window
                 var handle = _reconnectAttempts < MaxReconnectAttempts ? _liveClient.LatestResumptionHandle : null;
                 try
                 {
+                    var sysPrompt = await Task.Run(BuildEffectiveSystemInstruction);
                     await _liveClient.ConnectAsync(
                         apiKey,
                         _settings.Model,
                         _settings.Voice,
-                        BuildEffectiveSystemInstruction(),
+                        sysPrompt,
                         enableGoogleSearch: _settings.EnableGoogleSearch,
                         resumptionHandle: handle,
                         enableLocalTools: _settings.EnableLocalTools);
@@ -776,7 +818,7 @@ public partial class FloatingWidgetWindow : Window
         }
         if (!string.IsNullOrWhiteSpace(_settings.KnowledgeBaseFolder))
         {
-            var kb = KnowledgeBaseService.BuildContextSnippet(_settings.KnowledgeBaseFolder);
+            var kb = KnowledgeBaseService.BuildContextSnippet(_settings.KnowledgeBaseFolder, _settings.PinnedContext);
             if (!string.IsNullOrWhiteSpace(kb))
             {
                 sb.Append($"\n[Tài liệu tham khảo]\n{kb}");
@@ -1479,7 +1521,7 @@ public partial class FloatingWidgetWindow : Window
         {
             Show();
             Activate();
-            SetState(_liveClient.IsConnected ? WidgetState.Listening : WidgetState.Idle);
+            SetState(_liveClient.IsConnected ? (_audioService.HasBufferedPlaybackAudio ? WidgetState.Speaking : WidgetState.Listening) : WidgetState.Idle);
         }
     }
 
@@ -1533,11 +1575,12 @@ public partial class FloatingWidgetWindow : Window
 
         try
         {
+            var sysPrompt = await Task.Run(BuildEffectiveSystemInstruction);
             await _liveClient.ConnectAsync(
                 apiKey,
                 _settings.Model,
                 _settings.Voice,
-                BuildEffectiveSystemInstruction(),
+                sysPrompt,
                 enableGoogleSearch: _settings.EnableGoogleSearch,
                 enableLocalTools: _settings.EnableLocalTools);
         }
@@ -1602,11 +1645,20 @@ public partial class FloatingWidgetWindow : Window
             }
             else
             {
-                System.Windows.MessageBox.Show(
+                var choice = System.Windows.MessageBox.Show(
                     LocalizationService.Get("UpdateAvailable", release.Version.ToString(3)),
                     LocalizationService.Get("AppTitle"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (choice == MessageBoxResult.Yes)
+                {
+                    StatusText.Text = LocalizationService.Get("UpdateChecking");
+                    if (await _updateService.DownloadAndApplyAsync(release))
+                    {
+                        System.Windows.Application.Current?.Shutdown();
+                        return;
+                    }
+                }
             }
         }
         catch (Exception ex)
@@ -2046,26 +2098,25 @@ public partial class FloatingWidgetWindow : Window
     private void SetState(WidgetState state)
     {
         _state = state;
-        var (colorHex, text) = state switch
+        var (stateBrush, text) = state switch
         {
-            WidgetState.Hidden => ("#475569", LocalizationService.Get("StateHidden")),
-            WidgetState.Idle => ("#64748B", LocalizationService.Get("StateIdle")),
-            WidgetState.Connecting => ("#F59E0B", LocalizationService.Get("StateConnecting")),
-            WidgetState.Listening => ("#3B82F6", LocalizationService.Get("StateListening")),
-            WidgetState.Speaking => ("#10B981", LocalizationService.Get("StateSpeaking")),
-            WidgetState.Error => ("#EF4444", _lastError ?? LocalizationService.Get("StateError")),
-            _ => ("#64748B", LocalizationService.Get("StateIdle"))
+            WidgetState.Hidden => (StateHiddenBrush, LocalizationService.Get("StateHidden")),
+            WidgetState.Idle => (StateIdleBrush, LocalizationService.Get("StateIdle")),
+            WidgetState.Connecting => (StateConnectingBrush, LocalizationService.Get("StateConnecting")),
+            WidgetState.Listening => (StateListeningBrush, LocalizationService.Get("StateListening")),
+            WidgetState.Speaking => (StateSpeakingBrush, LocalizationService.Get("StateSpeaking")),
+            WidgetState.Error => (StateErrorBrush, _lastError ?? LocalizationService.Get("StateError")),
+            _ => (StateIdleBrush, LocalizationService.Get("StateIdle"))
         };
 
-        var stateBrush = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(colorHex));
         StatusDot.Fill = stateBrush;
         OrbDot.Fill = stateBrush;
         OrbContent.ToolTip = text;
         StatusText.Text = text;
         StatusText.ToolTip = state == WidgetState.Error ? _lastError : text;
-        MicButton.Background = new SolidColorBrush(
-            (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(
-                state is WidgetState.Listening or WidgetState.Speaking ? "#663B82F6" : "#1FFFFFFF"));
+        MicButton.Background = state is WidgetState.Listening or WidgetState.Speaking
+            ? MicActiveBrush
+            : (ResolveTheme() == "MinimalLight" ? MicIdleLightBrush : MicIdleBrush);
 
         if (state == WidgetState.Speaking)
         {
@@ -2107,20 +2158,23 @@ public partial class FloatingWidgetWindow : Window
     private void UpdateWaveformBars()
     {
         _currentLevel *= 0.78f;
-        var baseAmp = _state is WidgetState.Listening or WidgetState.Speaking
+        var isActive = _state is WidgetState.Listening or WidgetState.Speaking;
+        var baseAmp = isActive
             ? Math.Max(0.15f, _currentLevel)
             : 0.05f;
 
-        var barColorHex = _state == WidgetState.Speaking ? "#34D399" : "#38BDF8";
-        var brush = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(barColorHex));
+        var brush = _state == WidgetState.Speaking ? WaveSpeakingBrush : WaveListeningBrush;
 
-        var scales = new[] { 0.45, 0.75, 1.0, 0.75, 0.45 };
-        var bars = new[] { WaveBar1, WaveBar2, WaveBar3, WaveBar4, WaveBar5 };
-        for (var i = 0; i < bars.Length; i++)
-        {
-            bars[i].Height = 4 + (18 * baseAmp * scales[i]);
-            bars[i].Background = brush;
-        }
+        WaveBar1.Height = 4 + (18 * baseAmp * WaveScales[0]);
+        WaveBar1.Background = brush;
+        WaveBar2.Height = 4 + (18 * baseAmp * WaveScales[1]);
+        WaveBar2.Background = brush;
+        WaveBar3.Height = 4 + (18 * baseAmp * WaveScales[2]);
+        WaveBar3.Background = brush;
+        WaveBar4.Height = 4 + (18 * baseAmp * WaveScales[3]);
+        WaveBar4.Background = brush;
+        WaveBar5.Height = 4 + (18 * baseAmp * WaveScales[4]);
+        WaveBar5.Background = brush;
 
         if (OrbContent.Visibility == Visibility.Visible)
         {
@@ -2225,6 +2279,9 @@ public partial class FloatingWidgetWindow : Window
         }
 
         await _liveClient.SendTextPromptAsync(text);
+        _transcriptWindow.MarkTurnComplete();
+        _transcriptWindow.AppendUserDelta(text);
+        _transcriptWindow.MarkTurnComplete();
         _usageTracker.RecordTextSent();
         StatusText.Text = LocalizationService.Get("ClipboardSent");
     }
