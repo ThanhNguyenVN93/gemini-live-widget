@@ -265,7 +265,15 @@ public sealed class UpdateService
             var expectedHash = ParseSha256(shaContent, release.ZipFileName)
                 ?? throw new InvalidDataException($"SHA-256 entry for {release.ZipFileName} not found in SHA256SUMS.txt.");
 
-            var zipPath = Path.Combine(stageDir, release.ZipFileName);
+            // Harden the staging path: ZipFileName reaches this sink from a caller-supplied
+            // ReleaseInfo, so strip any directory component before combining it with stageDir.
+            var safeZipName = Path.GetFileName(release.ZipFileName);
+            if (string.IsNullOrWhiteSpace(safeZipName) || safeZipName is "." or "..")
+            {
+                throw new InvalidDataException($"Invalid release asset file name: {release.ZipFileName}");
+            }
+
+            var zipPath = Path.Combine(stageDir, safeZipName);
             using (var resp = await SharedHttp.GetAsync(release.ZipUrl, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
             {
                 resp.EnsureSuccessStatusCode();
