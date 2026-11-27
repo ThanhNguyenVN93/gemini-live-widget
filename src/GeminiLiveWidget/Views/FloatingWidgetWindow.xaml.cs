@@ -124,6 +124,12 @@ public partial class FloatingWidgetWindow : Window
 
     // True while the user wants a live session (set on start, cleared on explicit stop).
     private bool _sessionWanted;
+    // Tăng mỗi lần ToggleLiveSessionAsync bắt đầu một lượt kết nối MỚI. _sessionWanted một mình
+    // không đủ: Bắt đầu→Dừng→Bắt đầu lại nhanh trong lúc lượt đầu còn đang await thì _sessionWanted
+    // bị bật lại true bởi lượt thứ ba, khiến lượt đầu (đã lỗi thời) vượt qua check và tự gọi
+    // ConnectAsync, phá luôn kết nối vừa mở của lượt mới. So attemptId để chỉ đúng lượt hiện hành
+    // mới được tiếp tục.
+    private int _connectAttemptId;
     private bool _isReconnecting;
     private int _reconnectAttempts;
 
@@ -1556,6 +1562,7 @@ public partial class FloatingWidgetWindow : Window
         if (_liveClient.IsConnected || _state == WidgetState.Connecting)
         {
             _sessionWanted = false;
+            _connectAttemptId++; // vô hiệu hoá mọi lượt ConnectAsync đang treo (xem ghi chú ở try/catch bên dưới).
             await _liveClient.DisconnectAsync();
             _audioService.Stop();
             SetState(WidgetState.Idle);
@@ -1575,6 +1582,7 @@ public partial class FloatingWidgetWindow : Window
         SetState(WidgetState.Connecting);
         _sessionWanted = true;
         _reconnectAttempts = 0;
+        var attemptId = ++_connectAttemptId; // chốt "lượt" của chính lần gọi này.
         if (!_sessionActive)
         {
             _sessionActive = true;
@@ -1584,6 +1592,15 @@ public partial class FloatingWidgetWindow : Window
         try
         {
             var sysPrompt = await Task.Run(BuildEffectiveSystemInstruction);
+            if (!_sessionWanted || attemptId != _connectAttemptId)
+            {
+                // Người dùng đã dừng (_sessionWanted=false), hoặc dừng rồi bắt đầu lại nhanh trong
+                // lúc lượt này còn đang quét KnowledgeBaseFolder ở trên (attemptId lệch — ABA: một
+                // bool _sessionWanted một mình không phân biệt được "lượt cũ" với "lượt mới vừa bật
+                // lại true"). Bỏ ngay, đừng để lượt đã lỗi thời mở kết nối chồng lên lượt mới.
+                return;
+            }
+
             await _liveClient.ConnectAsync(
                 apiKey,
                 _settings.Model,
@@ -1591,9 +1608,30 @@ public partial class FloatingWidgetWindow : Window
                 sysPrompt,
                 enableGoogleSearch: _settings.EnableGoogleSearch,
                 enableLocalTools: _settings.EnableLocalTools);
+
+            if (!_sessionWanted || attemptId != _connectAttemptId)
+            {
+                // Lại bị dừng (hoặc vượt mặt bởi lượt mới) trong lúc ConnectAsync đang chạy — đóng
+                // kết nối vừa mở thay vì để treo. Không đụng _connectAttemptId / state nếu một lượt
+                // mới hơn đã bắt đầu — DisconnectAsync ở đây chỉ dọn kết nối CỦA LƯỢT NÀY.
+                await _liveClient.DisconnectAsync();
+                _audioService.Stop();
+                if (attemptId == _connectAttemptId)
+                {
+                    SetState(WidgetState.Idle);
+                    EndSessionHousekeeping(playDisconnectCue: false);
+                }
+            }
         }
         catch (Exception ex)
         {
+            if (!_sessionWanted || attemptId != _connectAttemptId)
+            {
+                // Lỗi/huỷ xảy ra vì CHÍNH NGƯỜI DÙNG đã bấm dừng (DisconnectAsync hủy _cts bên trong
+                // ConnectAsync, ném OperationCanceledException/ObjectDisposedException) — không phải
+                // lỗi thật, đừng ghi đè trạng thái Idle vừa đặt bằng Error kèm âm báo lỗi.
+                return;
+            }
             _sessionWanted = false;
             _lastError = ex.Message;
             SetState(WidgetState.Error);

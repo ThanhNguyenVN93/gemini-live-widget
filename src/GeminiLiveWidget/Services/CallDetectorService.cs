@@ -19,9 +19,14 @@ public static class CallDetectorService
 
     public static bool IsCallAppRunning()
     {
+        // Process.GetProcesses() trả về handle cho TOÀN BỘ tiến trình hệ thống cùng lúc. `return`
+        // sớm khi tìm thấy match chỉ chạy `finally` của phần tử hiện tại trong foreach — mọi Process
+        // handle còn lại trong mảng bị bỏ lại không Dispose, rò mỗi 5 giây (chu kỳ gọi hàm này).
+        var all = Array.Empty<Process>();
         try
         {
-            foreach (var proc in Process.GetProcesses())
+            all = Process.GetProcesses();
+            foreach (var proc in all)
             {
                 try
                 {
@@ -34,15 +39,18 @@ public static class CallDetectorService
                 {
                     // Process may have exited between GetProcesses() and ProcessName access
                 }
-                finally
-                {
-                    proc.Dispose();
-                }
             }
         }
         catch
         {
             // Ignore process enumeration errors
+        }
+        finally
+        {
+            foreach (var proc in all)
+            {
+                try { proc.Dispose(); } catch { }
+            }
         }
 
         return false;

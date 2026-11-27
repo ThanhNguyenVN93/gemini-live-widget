@@ -107,7 +107,7 @@ public partial class App : System.Windows.Application
         _widgetWindow.SettingsRequested += OpenSettings;
 
         _trayService.ShowHideRequested += () => Dispatcher.BeginInvoke(() => _widgetWindow.ToggleVisibility());
-        _trayService.StartStopLiveRequested += () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.ToggleLiveSessionAsync());
+        _trayService.StartStopLiveRequested += () => Dispatcher.BeginInvoke(() => FireAndForget(_widgetWindow.ToggleLiveSessionAsync(), nameof(_widgetWindow.ToggleLiveSessionAsync)));
         _trayService.PersonaSelected += prompt => Dispatcher.BeginInvoke(() =>
         {
             _settings.SystemInstruction = prompt;
@@ -118,7 +118,7 @@ public partial class App : System.Windows.Application
         _trayService.PomodoroRequested += () => Dispatcher.BeginInvoke(() => _widgetWindow.StartPomodoro(25));
         _trayService.SettingsRequested += () => Dispatcher.BeginInvoke(OpenSettings);
         _usageTracker.UsageUpdated += stats => Dispatcher.BeginInvoke(() => _trayService?.UpdateUsageTooltip(stats));
-        _trayService.CheckUpdatesRequested += () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.CheckForUpdatesAsync());
+        _trayService.CheckUpdatesRequested += () => Dispatcher.BeginInvoke(() => FireAndForget(_widgetWindow.CheckForUpdatesAsync(), nameof(_widgetWindow.CheckForUpdatesAsync)));
         _trayService.StartupToggled += enabled => Dispatcher.BeginInvoke(() =>
         {
             _settings.StartWithWindows = enabled;
@@ -194,23 +194,40 @@ public partial class App : System.Windows.Application
 
         _hotkeyService.RegisterAll(
             _settings.ToggleHotkey,
+            // HandleToggleHotkeyAsync là "async void" (không phải async Task): exception của nó
+            // không thể bọc bằng FireAndForget(Task) — nhưng đã an toàn vì async void post exception
+            // lên SynchronizationContext của UI thread, nơi DispatcherUnhandledException (đăng ký ở
+            // OnStartup) bắt được, không bay mất như Task thường.
             () => Dispatcher.BeginInvoke(() => _widgetWindow.HandleToggleHotkeyAsync()),
             _settings.MuteHotkey,
             () => Dispatcher.BeginInvoke(() => _widgetWindow.ToggleMute()),
             _settings.ScreenCaptureHotkey,
-            () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.CaptureAndSendScreenAsync()),
+            () => Dispatcher.BeginInvoke(() => FireAndForget(_widgetWindow.CaptureAndSendScreenAsync(), nameof(_widgetWindow.CaptureAndSendScreenAsync))),
             _settings.QuickAskHotkey,
-            () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.QuickAskSelectedTextAsync()),
+            () => Dispatcher.BeginInvoke(() => FireAndForget(_widgetWindow.QuickAskSelectedTextAsync(), nameof(_widgetWindow.QuickAskSelectedTextAsync))),
             _settings.RewriteHotkey,
-            () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.SmartRewriteSelectedTextAsync()),
+            () => Dispatcher.BeginInvoke(() => FireAndForget(_widgetWindow.SmartRewriteSelectedTextAsync(), nameof(_widgetWindow.SmartRewriteSelectedTextAsync))),
             _settings.QuickActionHotkey,
-            () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.OpenQuickActionAtCursorAsync()),
+            () => Dispatcher.BeginInvoke(() => FireAndForget(_widgetWindow.OpenQuickActionAtCursorAsync(), nameof(_widgetWindow.OpenQuickActionAtCursorAsync))),
             _settings.QuickNoteHotkey,
-            () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.StartQuickNoteAsync()),
+            () => Dispatcher.BeginInvoke(() => FireAndForget(_widgetWindow.StartQuickNoteAsync(), nameof(_widgetWindow.StartQuickNoteAsync))),
             _settings.OcrHotkey,
-            () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.CaptureAndOcrRegionAsync()),
+            () => Dispatcher.BeginInvoke(() => FireAndForget(_widgetWindow.CaptureAndOcrRegionAsync(), nameof(_widgetWindow.CaptureAndOcrRegionAsync))),
             _settings.TranslateHotkey,
-            () => Dispatcher.BeginInvoke(() => _ = _widgetWindow.TranslateClipboardAsync()));
+            () => Dispatcher.BeginInvoke(() => FireAndForget(_widgetWindow.TranslateClipboardAsync(), nameof(_widgetWindow.TranslateClipboardAsync))));
+    }
+
+    // Hotkey callback đăng ký qua Dispatcher.BeginInvoke(() => _ = SomeAsyncMethod()) ném exception
+    // thì không ai quan sát Task đó — tùy cấu hình runtime có thể làm sập cả app (unobserved task
+    // exception) và luôn luôn nuốt lỗi im lặng, người dùng bấm hotkey không thấy phản hồi gì cả mà
+    // cũng không biết vì sao. Quan sát lỗi bằng ContinueWith và ghi log thay vì để bay mất.
+    private static void FireAndForget(Task task, string actionName)
+    {
+        task.ContinueWith(t =>
+        {
+            var ex = t.Exception?.GetBaseException();
+            DiagnosticsService.Log("Hotkey", $"{actionName} failed: {ex?.Message}");
+        }, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
     }
 
     private void OpenSettings()

@@ -44,6 +44,20 @@ public sealed class UpdateService
 
     public sealed record ReleaseInfo(Version Version, string ZipUrl, string Sha256Url, string ZipFileName);
 
+    // StartsWith trên chuỗi thô có thể bị vượt qua bằng dot-segment (".../download/../../../evil/...")
+    // vì HttpClient tự chuẩn hoá Uri trước khi gửi request, nên chuỗi "trông hợp lệ" lúc kiểm tra
+    // không còn là URL thật sự được gọi. Parse thành Uri tuyệt đối rồi so AbsoluteUri đã chuẩn hoá.
+    private bool IsAllowedAssetUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        if (uri.Scheme != Uri.UriSchemeHttps &&
+            !(uri.Scheme == Uri.UriSchemeHttp && (uri.Host == "127.0.0.1" || uri.Host == "localhost")))
+        {
+            return false; // chỉ https, trừ override test trỏ loopback.
+        }
+        return uri.AbsoluteUri.StartsWith(_allowedPrefix, StringComparison.OrdinalIgnoreCase);
+    }
+
     public static Version? ParseVersion(string? tagOrVersion)
     {
         if (string.IsNullOrWhiteSpace(tagOrVersion))
@@ -109,7 +123,7 @@ public sealed class UpdateService
                 continue;
             }
 
-            if (!url.StartsWith(_allowedPrefix, StringComparison.OrdinalIgnoreCase))
+            if (!IsAllowedAssetUrl(url))
             {
                 continue;
             }
@@ -261,8 +275,7 @@ public sealed class UpdateService
     /// </summary>
     public async Task<bool> DownloadAndApplyAsync(ReleaseInfo release, CancellationToken token = default)
     {
-        if (!release.ZipUrl.StartsWith(_allowedPrefix, StringComparison.OrdinalIgnoreCase) ||
-            !release.Sha256Url.StartsWith(_allowedPrefix, StringComparison.OrdinalIgnoreCase))
+        if (!IsAllowedAssetUrl(release.ZipUrl) || !IsAllowedAssetUrl(release.Sha256Url))
         {
             throw new InvalidOperationException("Blocked update download from untrusted URL.");
         }
@@ -293,8 +306,34 @@ public sealed class UpdateService
             using (var resp = await SharedHttp.GetAsync(release.ZipUrl, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
             {
                 resp.EnsureSuccessStatusCode();
+
+                // HttpClient.Timeout chỉ áp dụng tới lúc nhận header với ResponseHeadersRead — phần
+                // đọc body có thể treo vô hạn nếu mạng đứt giữa chừng. Thêm timeout riêng + giới hạn
+                // dung lượng cho chính lượt tải (ổ đĩa/bộ nhớ không bị tràn bởi response giả mạo lớn).
+                using var downloadCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                downloadCts.CancelAfter(TimeSpan.FromMinutes(5));
+
                 await using var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None);
-                await resp.Content.CopyToAsync(fs, token).ConfigureAwait(false);
+                await using var respStream = await resp.Content.ReadAsStreamAsync(downloadCts.Token).ConfigureAwait(false);
+                var buffer = new byte[81920];
+                long totalRead = 0;
+                int read;
+                try
+                {
+                    while ((read = await respStream.ReadAsync(buffer, downloadCts.Token).ConfigureAwait(false)) > 0)
+                    {
+                        totalRead += read;
+                        if (totalRead > MaxExtractBytes)
+                        {
+                            throw new InvalidDataException($"Update package exceeds {MaxExtractBytes} bytes — aborting download.");
+                        }
+                        await fs.WriteAsync(buffer.AsMemory(0, read), downloadCts.Token).ConfigureAwait(false);
+                    }
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                {
+                    throw new TimeoutException("Update download timed out after 5 minutes.");
+                }
             }
 
             if (!VerifySha256(zipPath, expectedHash))

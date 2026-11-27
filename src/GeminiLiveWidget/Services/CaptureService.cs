@@ -98,6 +98,25 @@ public static class CaptureService
         return 1.0;
     }
 
+    // DPI thật của MỘT màn hình cụ thể (không giả định mọi màn hình cùng tỉ lệ với primary) —
+    // lấy qua điểm giữa working area của nó.
+    private static double GetScreenScaleFactor(Rectangle screenWorkingArea)
+    {
+        try
+        {
+            var center = new Point(
+                screenWorkingArea.Left + screenWorkingArea.Width / 2,
+                screenWorkingArea.Top + screenWorkingArea.Height / 2);
+            var hMon = MonitorFromPoint(center, 0); // MONITOR_DEFAULTTONULL
+            if (hMon != IntPtr.Zero && GetDpiForMonitor(hMon, 0, out var dpiX, out _) == 0 && dpiX > 0)
+            {
+                return dpiX / 96.0;
+            }
+        }
+        catch { }
+        return 1.0;
+    }
+
     /// <summary>
     /// Ensures a saved window coordinate (in WPF DIPs) lies within at least one active monitor's working area.
     /// </summary>
@@ -106,15 +125,24 @@ public static class CaptureService
         var scale = GetPrimaryScaleFactor();
         if (savedLeft.HasValue && savedTop.HasValue && !double.IsNaN(savedLeft.Value) && !double.IsNaN(savedTop.Value))
         {
-            var physRect = new Rectangle(
-                (int)Math.Round(savedLeft.Value * scale),
-                (int)Math.Round(savedTop.Value * scale),
-                (int)Math.Max(40, width * scale),
-                (int)Math.Max(40, height * scale));
-            var rawRect = new Rectangle((int)savedLeft.Value, (int)savedTop.Value, (int)Math.Max(40, width), (int)Math.Max(40, height));
+            var savedRect = new Rectangle(
+                (int)savedLeft.Value, (int)savedTop.Value,
+                (int)Math.Max(40, width), (int)Math.Max(40, height));
+
             foreach (var screen in Screen.AllScreens)
             {
-                if (screen.WorkingArea.IntersectsWith(physRect) || screen.WorkingArea.IntersectsWith(rawRect))
+                // Quy đổi WorkingArea (pixel vật lý) của CHÍNH màn hình này sang DIP bằng DPI riêng
+                // của nó — so sánh cùng đơn vị với savedRect, không giả định mọi màn hình cùng tỉ lệ
+                // với primary. Cách này tránh cả âm tính giả (màn phụ bị bỏ sót) lẫn dương tính giả
+                // (DIP nhỏ "tình cờ" khớp pixel vật lý của màn khác tỉ lệ) mà rawRect cũ gây ra.
+                var screenScale = GetScreenScaleFactor(screen.WorkingArea);
+                var workAreaDip = new Rectangle(
+                    (int)Math.Round(screen.WorkingArea.Left / screenScale),
+                    (int)Math.Round(screen.WorkingArea.Top / screenScale),
+                    (int)Math.Round(screen.WorkingArea.Width / screenScale),
+                    (int)Math.Round(screen.WorkingArea.Height / screenScale));
+
+                if (workAreaDip.IntersectsWith(savedRect))
                 {
                     return (savedLeft.Value, savedTop.Value);
                 }

@@ -65,46 +65,66 @@ public sealed class GeminiLiveClient : IDisposable
 
     public Task SendAudioChunkAsync(byte[] pcm16kBuffer, int length)
     {
-        if (!IsConnected || length <= 0)
+        if (!IsConnected || length <= 0 || !TryGetToken(out var token))
         {
             return Task.CompletedTask;
         }
 
         var json = GeminiLiveProtocol.BuildRealtimeAudioMessage(pcm16kBuffer, length);
-        return SendTextAsync(json, _cts?.Token ?? CancellationToken.None);
+        return SendTextAsync(json, token);
     }
 
     public Task SendImageAsync(byte[] jpegBytes)
     {
-        if (!IsConnected || jpegBytes.Length == 0)
+        if (!IsConnected || jpegBytes.Length == 0 || !TryGetToken(out var token))
         {
             return Task.CompletedTask;
         }
 
         var json = GeminiLiveProtocol.BuildRealtimeImageMessage(jpegBytes);
-        return SendTextAsync(json, _cts?.Token ?? CancellationToken.None);
+        return SendTextAsync(json, token);
     }
 
     public Task SendTextPromptAsync(string text)
     {
-        if (!IsConnected || string.IsNullOrWhiteSpace(text))
+        if (!IsConnected || string.IsNullOrWhiteSpace(text) || !TryGetToken(out var token))
         {
             return Task.CompletedTask;
         }
 
         var json = GeminiLiveProtocol.BuildClientTextMessage(text);
-        return SendTextAsync(json, _cts?.Token ?? CancellationToken.None);
+        return SendTextAsync(json, token);
     }
 
     public Task SendToolResponseAsync(string id, string name, object responseObj)
     {
-        if (!IsConnected || string.IsNullOrEmpty(name))
+        if (!IsConnected || string.IsNullOrEmpty(name) || !TryGetToken(out var token))
         {
             return Task.CompletedTask;
         }
 
         var json = GeminiLiveProtocol.BuildToolResponseMessage(id, name, responseObj);
-        return SendTextAsync(json, _cts?.Token ?? CancellationToken.None);
+        return SendTextAsync(json, token);
+    }
+
+    // _cts có thể bị Dispose() bởi DisconnectAsync() trên luồng khác ngay giữa lúc đọc _cts (non-null)
+    // và gọi .Token — CancellationTokenSource.Token ném ObjectDisposedException sau khi đã Dispose.
+    // Các Send*Async này được gọi từ callback audio (luồng WaveInEvent riêng) nên race là có thật.
+    // Khi _cts null/đã dispose nghĩa là phiên đang/đã ngắt — SKIP gửi hẳn (CancellationToken.None sẽ
+    // không hủy được request treo nếu _ws chưa kịp null, dễ gửi lên socket đã đóng).
+    private bool TryGetToken(out CancellationToken token)
+    {
+        try
+        {
+            if (_cts is null) { token = default; return false; }
+            token = _cts.Token;
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            token = default;
+            return false;
+        }
     }
 
     private async Task SendTextAsync(string json, CancellationToken token)

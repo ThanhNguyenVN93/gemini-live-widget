@@ -119,7 +119,18 @@ public sealed class AudioService : IDisposable
             BufferMilliseconds = 32
         };
         _waveIn.DataAvailable += OnMicData;
-        _waveIn.StartRecording();
+        try
+        {
+            _waveIn.StartRecording();
+        }
+        catch
+        {
+            // Mic busy/removed ngay lúc StartRecording() ném lỗi — _waveOut/_loopback đã khởi động
+            // ở trên vẫn tiếp tục chạy nếu không dọn, dù caller coi cả phiên là thất bại (xem
+            // FloatingWidgetWindow: catch → DisconnectAsync + SetState Error).
+            Stop();
+            throw;
+        }
     }
 
     /// <summary>Starts only speaker playback (no microphone capture).</summary>
@@ -322,19 +333,24 @@ public sealed class AudioService : IDisposable
         var maxOutBytes = (sampleCount * 2 / 3 + 2) * 2;
         var outBytes = new byte[maxOutBytes];
         var outLen = 0;
-        for (var i = 0; i < sampleCount; i++)
-        {
-            var step = _speakerDownsampleCounter;
-            _speakerDownsampleCounter = (step + 1) % 3;
-            if (step == 2) continue; // drop 1 of every 3 samples (24k -> 16k)
-            var idx = i * 2;
-            outBytes[outLen++] = pcm24k[idx];
-            outBytes[outLen++] = pcm24k[idx + 1];
-        }
 
-        if (outLen > 0)
+        // _speakerDownsampleCounter được StartRecording() reset trong _recordLock (luồng UI), còn
+        // vòng lặp này chạy trên luồng nhận WebSocket — đọc/ghi ngoài lock là data race thật. Đưa cả
+        // việc đọc/ghi outBytes và counter vào cùng một lock với StopRecording/StartRecording.
+        lock (_recordLock)
         {
-            lock (_recordLock)
+            if (_wavWriter is null) return; // bị StopRecording trong lúc đang tính toán ở trên
+            for (var i = 0; i < sampleCount; i++)
+            {
+                var step = _speakerDownsampleCounter;
+                _speakerDownsampleCounter = (step + 1) % 3;
+                if (step == 2) continue; // drop 1 of every 3 samples (24k -> 16k)
+                var idx = i * 2;
+                outBytes[outLen++] = pcm24k[idx];
+                outBytes[outLen++] = pcm24k[idx + 1];
+            }
+
+            if (outLen > 0)
             {
                 _wavWriter?.Write(outBytes, 0, outLen);
             }
