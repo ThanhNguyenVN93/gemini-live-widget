@@ -34,14 +34,23 @@ public partial class App : System.Windows.Application
         _singleInstanceMutex = new Mutex(true, "GeminiLiveWidget_SingleInstance_Mutex", out var createdNew);
         if (!createdNew)
         {
-            try
+            // Nếu được khởi động lại bởi auto-update (--updated-from <pid>), process cũ đang thoát:
+            // chờ nó nhả mutex thay vì tự thoát ngay (nếu thoát ngay thì sau update không có bản nào chạy).
+            if (TryTakeOverFromUpdater(e.Args))
             {
-                using var existingEvent = EventWaitHandle.OpenExisting("GeminiLiveWidget_Show_Event");
-                existingEvent.Set();
+                createdNew = true;
             }
-            catch { }
-            Shutdown();
-            return;
+            else
+            {
+                try
+                {
+                    using var existingEvent = EventWaitHandle.OpenExisting("GeminiLiveWidget_Show_Event");
+                    existingEvent.Set();
+                }
+                catch { }
+                Shutdown();
+                return;
+            }
         }
 
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "GeminiLiveWidget_Show_Event");
@@ -226,6 +235,37 @@ public partial class App : System.Windows.Application
         };
         _settingsWindow.Show();
     }
+
+    // Instance mới sau auto-update: chờ process cũ (PID trong --updated-from) thoát & nhả mutex,
+    // rồi giành mutex để trở thành instance chính. Trả true nếu đã giành được.
+    private bool TryTakeOverFromUpdater(string[] args)
+    {
+        int idx = Array.IndexOf(args, "--updated-from");
+        if (idx < 0 || idx + 1 >= args.Length) return false;
+        if (!int.TryParse(args[idx + 1], out int oldPid)) return false;
+
+        try
+        {
+            using var old = System.Diagnostics.Process.GetProcessById(oldPid);
+            old.WaitForExit(10000); // tối đa 10s chờ process cũ thoát hẳn
+        }
+        catch { /* process cũ đã thoát rồi → đi tiếp giành mutex */ }
+
+        try
+        {
+            // Mutex đang tồn tại nhưng ta chưa sở hữu; WaitOne để giành sau khi process cũ nhả.
+            return _singleInstanceMutex!.WaitOne(TimeSpan.FromSeconds(5));
+        }
+        catch (AbandonedMutexException)
+        {
+            // Process cũ bị kill mà chưa nhả → mutex "abandoned" nhưng ta vẫn sở hữu được.
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Thoát sạch (nhả mutex, dispose tray/audio...) — dùng cho luồng restart sau update.</summary>
+    public void BeginCleanExit() => ExitApplication();
 
     private void ExitApplication()
     {

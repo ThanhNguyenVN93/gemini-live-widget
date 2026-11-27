@@ -217,13 +217,29 @@ public sealed class UpdateService
         }
 
         File.Move(currentExePath, backupPath);
-        File.Copy(stagedExePath, currentExePath, overwrite: true);
+        try
+        {
+            File.Copy(stagedExePath, currentExePath, overwrite: true);
+        }
+        catch
+        {
+            // Copy hỏng (AV khóa file staged, đầy ổ, hoặc bị ngắt giữa chừng để lại file 0 byte/cắt
+            // cụt) → luôn ghi đè khôi phục từ backup, không chỉ khi currentExePath "chưa tồn tại".
+            try { if (File.Exists(backupPath)) File.Move(backupPath, currentExePath, overwrite: true); } catch { }
+            throw;
+        }
 
-        Process.Start(new ProcessStartInfo
+        // Truyền PID hiện tại để instance mới CHỜ process cũ thoát (nhả mutex single-instance)
+        // rồi mới lấy mutex — nếu không, instance mới thấy mutex đang bị giữ và tự thoát ngay,
+        // kết cục là không bản nào chạy sau update.
+        var psi = new ProcessStartInfo
         {
             FileName = currentExePath,
             UseShellExecute = true
-        });
+        };
+        psi.ArgumentList.Add("--updated-from");
+        psi.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        using var _ = Process.Start(psi);
     }
 
     public async Task<ReleaseInfo?> CheckLatestAsync(Version currentVersion, CancellationToken token = default)

@@ -281,7 +281,6 @@ public partial class FloatingWidgetWindow : Window
                 return;
             }
 
-            _reconnectAttempts = 0;
             ApplyAudioOptions();
             try
             {
@@ -289,12 +288,21 @@ public partial class FloatingWidgetWindow : Window
             }
             catch (Exception ex)
             {
+                // Mic bị khóa/rút khiến Start ném lỗi. Phải tắt ý định phiên TRƯỚC khi Disconnect,
+                // nếu không receive-loop phát Disconnected → ShouldAutoReconnect() vẫn true (vì
+                // _sessionWanted còn true) → reconnect vô hạn, và _reconnectAttempts bị reset mỗi
+                // vòng nên không bao giờ chạm MaxReconnectAttempts.
+                _sessionWanted = false;
                 _lastError = ex.Message;
                 DiagnosticsService.Log("Audio", $"Failed to start audio device: {ex.Message}");
                 _ = _liveClient.DisconnectAsync();
                 SetState(WidgetState.Error);
                 return;
             }
+
+            // Chỉ reset bộ đếm reconnect SAU khi audio đã khởi động thành công — đây mới là
+            // dấu hiệu phiên thực sự hoạt động.
+            _reconnectAttempts = 0;
 
             if (_quickNoteActive)
             {
@@ -1655,7 +1663,9 @@ public partial class FloatingWidgetWindow : Window
                     StatusText.Text = LocalizationService.Get("UpdateChecking");
                     if (await _updateService.DownloadAndApplyAsync(release))
                     {
-                        System.Windows.Application.Current?.Shutdown();
+                        // Thoát sạch (nhả mutex single-instance + dispose tray/audio) để instance mới
+                        // vừa khởi động giành được mutex. Bare Shutdown() không nhả mutex → bản mới treo.
+                        (System.Windows.Application.Current as App)?.BeginCleanExit();
                         return;
                     }
                 }

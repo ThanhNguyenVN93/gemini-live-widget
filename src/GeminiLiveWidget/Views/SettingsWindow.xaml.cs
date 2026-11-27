@@ -301,12 +301,21 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void LoadValues()
+    // Hai field AppSettings không có control trên UI (chỉ đổi lúc chạy từ FloatingWidgetWindow).
+    // Import phải nhớ tạm để OnSaveClick commit, thay vì ghi thẳng vào _settings như cũ.
+    private bool? _pendingAlwaysOnTop;
+    private bool? _pendingTranscriptSideBySide;
+    private int? _pendingDailyTokenWarningLimit;
+
+    // source == null: nạp từ _settings (object dùng chung) — luồng mở cửa sổ bình thường.
+    // source != null: import — đổ vào control UI mà KHÔNG sửa _settings, để luồng Save hiện có
+    // mới commit (bấm Cancel vẫn hoàn tác được, hotkey/registry áp lại đúng lúc Save).
+    private void LoadValues(AppSettings? source = null)
     {
         _isLoadingValues = true;
         try
         {
-            LoadValuesCore();
+            LoadValuesCore(source ?? _settings, isImport: source is not null);
         }
         finally
         {
@@ -314,72 +323,92 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void LoadValuesCore()
+    private void LoadValuesCore(AppSettings s, bool isImport = false)
     {
-        ApiKeyBox.Password = SettingsStore.DecryptApiKey(_settings.EncryptedApiKey);
-        BackupKeysBox.Text = SettingsStore.DecryptApiKey(_settings.EncryptedBackupApiKeys);
-        ModelBox.Text = _settings.Model;
-        VoiceBox.SelectedItem = _settings.Voice;
+        if (!isImport)
+        {
+            // Import: KHÔNG đổ API key lên UI. File export đã cố ý xóa trắng hai field này
+            // (OnExportConfigClick) để không rò secret ra file JSON; đổ "" lên đây rồi Save sẽ
+            // xóa vĩnh viễn key hiện có. Giữ nguyên ô API key của phiên đang mở.
+            ApiKeyBox.Password = SettingsStore.DecryptApiKey(s.EncryptedApiKey);
+            BackupKeysBox.Text = SettingsStore.DecryptApiKey(s.EncryptedBackupApiKeys);
+        }
+        ModelBox.Text = s.Model;
+        VoiceBox.SelectedItem = s.Voice;
         if (VoiceBox.SelectedIndex < 0)
         {
             VoiceBox.SelectedIndex = 0;
         }
 
-        SystemPromptBox.Text = _settings.SystemInstruction;
-        ToggleHotkeyBox.Text = _settings.ToggleHotkey;
-        MuteHotkeyBox.Text = _settings.MuteHotkey;
-        ScreenHotkeyBox.Text = _settings.ScreenCaptureHotkey;
-        StartWithWindowsBox.IsChecked = _settings.StartWithWindows;
-        GoogleSearchBox.IsChecked = _settings.EnableGoogleSearch;
-        AutoReconnectBox.IsChecked = _settings.AutoReconnect;
-        SilenceGateBox.IsChecked = _settings.EnableSilenceGate;
-        VolumeDuckingBox.IsChecked = _settings.EnableVolumeDucking;
-        SoundCuesBox.IsChecked = _settings.EnableSoundCues;
-        SystemAudioBox.IsChecked = _settings.CaptureSystemAudio;
-        ActiveWindowBox.IsChecked = _settings.CaptureActiveWindowOnly;
-        LocalToolsBox.IsChecked = _settings.EnableLocalTools;
-        SubtitlesBox.IsChecked = _settings.ShowSubtitles;
-        MiniOrbBox.IsChecked = _settings.MiniOrbMode;
-        PushToTalkBox.IsChecked = _settings.PushToTalk;
-        DictationModeBox.IsChecked = _settings.DictationMode;
-        SnapToEdgeBox.IsChecked = _settings.SnapToEdge;
-        WakeWordBox.IsChecked = _settings.EnableWakeWord;
-        CallAwareMuteBox.IsChecked = _settings.EnableCallAwareMute;
-        QuickAskHotkeyBox.Text = _settings.QuickAskHotkey;
-        OpacitySlider.Value = Math.Clamp(_settings.WindowOpacity, 0.5, 1.0);
-        KnowledgeFolderBox.Text = _settings.KnowledgeBaseFolder;
-        ObsidianVaultBox.Text = _settings.ObsidianVaultPath;
-        PinnedContextBox.Text = _settings.PinnedContext;
-        CompactPillBox.IsChecked = _settings.CompactPillMode;
-        ContextPersonaBox.IsChecked = _settings.EnableContextPersona;
-        SilenceThresholdSlider.Value = Math.Clamp(_settings.SilenceGateThreshold, 0.005f, 0.10f);
-        WebhookUrlBox.Text = _settings.WebhookUrl;
-        ExcludeCaptureBox.IsChecked = _settings.ExcludeFromCapture;
-        AcrylicBlurBox.IsChecked = _settings.EnableAcrylicBlur;
-        RewriteHotkeyBox.Text = _settings.RewriteHotkey;
-        QuickActionHotkeyBox.Text = _settings.QuickActionHotkey;
-        QuickNoteHotkeyBox.Text = _settings.QuickNoteHotkey;
-        AutoThemeBox.IsChecked = _settings.AutoTheme;
-        SilentModeBox.IsChecked = _settings.SilentMode;
-        AutoDimBox.IsChecked = _settings.AutoDimWhenIdle;
-        VocabularyBox.Text = _settings.CustomVocabulary;
-        RetentionDaysBox.Text = Math.Clamp(_settings.RetentionDays, 0, MaxRetentionDays).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        OcrHotkeyBox.Text = _settings.OcrHotkey;
-        TranslateHotkeyBox.Text = _settings.TranslateHotkey;
-        AutoHideFullscreenBox.IsChecked = _settings.AutoHideFullscreen;
-        HotCornerBox.IsChecked = _settings.EnableHotCorner;
-        DockTranscriptBox.IsChecked = _settings.DockTranscriptToPill;
-        CustomQuickActionsBox.Text = FormatCustomQuickActions(_settings.CustomQuickActions);
-        SelectByTag(PlaybackSpeedBox, _settings.PlaybackSpeed.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
-        SelectByTag(ThemeBox, _settings.Theme);
+        SystemPromptBox.Text = s.SystemInstruction;
+        ToggleHotkeyBox.Text = s.ToggleHotkey;
+        MuteHotkeyBox.Text = s.MuteHotkey;
+        ScreenHotkeyBox.Text = s.ScreenCaptureHotkey;
+        StartWithWindowsBox.IsChecked = s.StartWithWindows;
+        GoogleSearchBox.IsChecked = s.EnableGoogleSearch;
+        AutoReconnectBox.IsChecked = s.AutoReconnect;
+        SilenceGateBox.IsChecked = s.EnableSilenceGate;
+        VolumeDuckingBox.IsChecked = s.EnableVolumeDucking;
+        SoundCuesBox.IsChecked = s.EnableSoundCues;
+        SystemAudioBox.IsChecked = s.CaptureSystemAudio;
+        ActiveWindowBox.IsChecked = s.CaptureActiveWindowOnly;
+        LocalToolsBox.IsChecked = s.EnableLocalTools;
+        SubtitlesBox.IsChecked = s.ShowSubtitles;
+        MiniOrbBox.IsChecked = s.MiniOrbMode;
+        PushToTalkBox.IsChecked = s.PushToTalk;
+        DictationModeBox.IsChecked = s.DictationMode;
+        SnapToEdgeBox.IsChecked = s.SnapToEdge;
+        WakeWordBox.IsChecked = s.EnableWakeWord;
+        CallAwareMuteBox.IsChecked = s.EnableCallAwareMute;
+        QuickAskHotkeyBox.Text = s.QuickAskHotkey;
+        OpacitySlider.Value = Math.Clamp(s.WindowOpacity, 0.5, 1.0);
+        KnowledgeFolderBox.Text = s.KnowledgeBaseFolder;
+        ObsidianVaultBox.Text = s.ObsidianVaultPath;
+        PinnedContextBox.Text = s.PinnedContext;
+        CompactPillBox.IsChecked = s.CompactPillMode;
+        ContextPersonaBox.IsChecked = s.EnableContextPersona;
+        SilenceThresholdSlider.Value = Math.Clamp(s.SilenceGateThreshold, 0.005f, 0.10f);
+        WebhookUrlBox.Text = s.WebhookUrl;
+        ExcludeCaptureBox.IsChecked = s.ExcludeFromCapture;
+        AcrylicBlurBox.IsChecked = s.EnableAcrylicBlur;
+        RewriteHotkeyBox.Text = s.RewriteHotkey;
+        QuickActionHotkeyBox.Text = s.QuickActionHotkey;
+        QuickNoteHotkeyBox.Text = s.QuickNoteHotkey;
+        AutoThemeBox.IsChecked = s.AutoTheme;
+        SilentModeBox.IsChecked = s.SilentMode;
+        AutoDimBox.IsChecked = s.AutoDimWhenIdle;
+        VocabularyBox.Text = s.CustomVocabulary;
+        RetentionDaysBox.Text = Math.Clamp(s.RetentionDays, 0, MaxRetentionDays).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        OcrHotkeyBox.Text = s.OcrHotkey;
+        TranslateHotkeyBox.Text = s.TranslateHotkey;
+        AutoHideFullscreenBox.IsChecked = s.AutoHideFullscreen;
+        HotCornerBox.IsChecked = s.EnableHotCorner;
+        DockTranscriptBox.IsChecked = s.DockTranscriptToPill;
+        CustomQuickActionsBox.Text = FormatCustomQuickActions(s.CustomQuickActions);
+        SelectByTag(PlaybackSpeedBox, s.PlaybackSpeed.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
+        SelectByTag(ThemeBox, s.Theme);
 
         // Highlight the preset matching the current prompt (if any) without overwriting it.
         PresetBox.SelectedItem = PresetBox.Items.OfType<ComboBoxItem>()
-            .FirstOrDefault(i => i.Tag is string p && string.Equals(p, _settings.SystemInstruction, StringComparison.Ordinal));
+            .FirstOrDefault(i => i.Tag is string p && string.Equals(p, s.SystemInstruction, StringComparison.Ordinal));
 
-        SelectByTag(InputDeviceBox, _settings.InputDeviceIndex);
-        SelectByTag(OutputDeviceBox, _settings.OutputDeviceIndex);
-        SelectByTag(LanguageBox, _settings.Language);
+        if (!isImport)
+        {
+            // Index thiết bị âm thanh gắn với PHẦN CỨNG của máy đang chạy. Giữ nguyên lựa chọn hiện
+            // tại khi import config từ máy khác — chỉ số nhập từ file có thể trỏ nhầm thiết bị.
+            SelectByTag(InputDeviceBox, s.InputDeviceIndex);
+            SelectByTag(OutputDeviceBox, s.OutputDeviceIndex);
+        }
+        SelectByTag(LanguageBox, s.Language);
+
+        // AlwaysOnTop/TranscriptSideBySide không có control UI (chỉ đổi lúc chạy từ widget).
+        // Import vẫn cần mang được hai giá trị này sang — nhớ tạm, OnSaveClick sẽ commit.
+        if (isImport)
+        {
+            _pendingAlwaysOnTop = s.AlwaysOnTop;
+            _pendingTranscriptSideBySide = s.TranscriptSideBySide;
+            _pendingDailyTokenWarningLimit = Math.Max(0, s.DailyTokenWarningLimit);
+        }
     }
 
     private static void SelectByTag<T>(System.Windows.Controls.ComboBox box, T tagValue)
@@ -403,6 +432,13 @@ public partial class SettingsWindow : Window
     {
         _settings.EncryptedApiKey = SettingsStore.EncryptApiKey(ApiKeyBox.Password);
         _settings.EncryptedBackupApiKeys = SettingsStore.EncryptApiKey(BackupKeysBox.Text);
+        // Mang theo 2 field import không có control UI (nếu lần mở này có import).
+        if (_pendingAlwaysOnTop is { } aot) _settings.AlwaysOnTop = aot;
+        if (_pendingTranscriptSideBySide is { } tsbs) _settings.TranscriptSideBySide = tsbs;
+        if (_pendingDailyTokenWarningLimit is { } dtwl) _settings.DailyTokenWarningLimit = dtwl;
+        _pendingAlwaysOnTop = null;
+        _pendingTranscriptSideBySide = null;
+        _pendingDailyTokenWarningLimit = null;
         _settings.Model = string.IsNullOrWhiteSpace(ModelBox.Text)
             ? DefaultModel
             : ModelBox.Text.Trim();
@@ -798,59 +834,10 @@ public partial class SettingsWindow : Window
             var json = System.IO.File.ReadAllText(dlg.FileName);
             var imported = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json);
             if (imported is null) return;
-            _settings.Model = imported.Model;
-            _settings.Voice = imported.Voice;
-            _settings.SystemInstruction = imported.SystemInstruction;
-            _settings.Language = imported.Language;
-            _settings.ToggleHotkey = imported.ToggleHotkey;
-            _settings.MuteHotkey = imported.MuteHotkey;
-            _settings.ScreenCaptureHotkey = imported.ScreenCaptureHotkey;
-            _settings.QuickAskHotkey = imported.QuickAskHotkey;
-            _settings.RewriteHotkey = imported.RewriteHotkey;
-            _settings.QuickActionHotkey = imported.QuickActionHotkey;
-            _settings.QuickNoteHotkey = imported.QuickNoteHotkey;
-            _settings.OcrHotkey = imported.OcrHotkey;
-            _settings.TranslateHotkey = imported.TranslateHotkey;
-            _settings.AlwaysOnTop = imported.AlwaysOnTop;
-            _settings.StartWithWindows = imported.StartWithWindows;
-            _settings.EnableGoogleSearch = imported.EnableGoogleSearch;
-            _settings.AutoReconnect = imported.AutoReconnect;
-            _settings.EnableSilenceGate = imported.EnableSilenceGate;
-            _settings.SilenceGateThreshold = imported.SilenceGateThreshold;
-            _settings.EnableVolumeDucking = imported.EnableVolumeDucking;
-            _settings.EnableSoundCues = imported.EnableSoundCues;
-            _settings.CaptureSystemAudio = imported.CaptureSystemAudio;
-            _settings.CaptureActiveWindowOnly = imported.CaptureActiveWindowOnly;
-            _settings.EnableLocalTools = imported.EnableLocalTools;
-            _settings.ShowSubtitles = imported.ShowSubtitles;
-            _settings.MiniOrbMode = imported.MiniOrbMode;
-            _settings.PushToTalk = imported.PushToTalk;
-            _settings.DictationMode = imported.DictationMode;
-            _settings.SnapToEdge = imported.SnapToEdge;
-            _settings.EnableWakeWord = imported.EnableWakeWord;
-            _settings.EnableCallAwareMute = imported.EnableCallAwareMute;
-            _settings.Theme = imported.Theme;
-            _settings.WindowOpacity = imported.WindowOpacity;
-            _settings.KnowledgeBaseFolder = imported.KnowledgeBaseFolder;
-            _settings.ObsidianVaultPath = imported.ObsidianVaultPath;
-            _settings.PinnedContext = imported.PinnedContext;
-            _settings.CompactPillMode = imported.CompactPillMode;
-            _settings.EnableContextPersona = imported.EnableContextPersona;
-            _settings.WebhookUrl = imported.WebhookUrl;
-            _settings.ExcludeFromCapture = imported.ExcludeFromCapture;
-            _settings.EnableAcrylicBlur = imported.EnableAcrylicBlur;
-            _settings.PlaybackSpeed = imported.PlaybackSpeed;
-            _settings.TranscriptSideBySide = imported.TranscriptSideBySide;
-            _settings.AutoTheme = imported.AutoTheme;
-            _settings.SilentMode = imported.SilentMode;
-            _settings.AutoDimWhenIdle = imported.AutoDimWhenIdle;
-            _settings.CustomVocabulary = imported.CustomVocabulary;
-            _settings.RetentionDays = imported.RetentionDays;
-            _settings.AutoHideFullscreen = imported.AutoHideFullscreen;
-            _settings.EnableHotCorner = imported.EnableHotCorner;
-            _settings.DockTranscriptToPill = imported.DockTranscriptToPill;
-            _settings.CustomQuickActions = imported.CustomQuickActions ?? new();
-            LoadValues();
+            // Chỉ đổ giá trị import vào control UI, KHÔNG ghi vào _settings dùng chung. Người dùng
+            // bấm Save thì luồng Save hiện có mới commit (đăng ký lại hotkey, áp registry Run...).
+            LoadValues(imported);
+            SetStatus(LocalizationService.Get("ConfigImported"));
         }
         catch (Exception ex)
         {
